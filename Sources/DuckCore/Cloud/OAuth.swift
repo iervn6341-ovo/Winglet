@@ -334,11 +334,11 @@ final class LoopbackServer: @unchecked Sendable {
             let outcome = Self.parse(request: request, expectedState: self.expectedState)
             let body: String
             switch outcome {
-            case .success?: body = "登入完成，可以關閉這個分頁並回到 Cyberduck。"
+            case .success?: body = "登入完成，可以關閉這個分頁並回到 FileVault。"
             case .failure(let e)?: body = "登入失敗：\(e.localizedDescription)"
             case nil: body = "等待登入中…"
             }
-            let html = "<!doctype html><meta charset=utf-8><title>Cyberduck</title><body style=\"font:15px -apple-system;padding:40px\">\(body)</body>"
+            let html = "<!doctype html><meta charset=utf-8><title>FileVault</title><body style=\"font:15px -apple-system;padding:40px\">\(body)</body>"
             let response = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(html.utf8.count)\r\nConnection: close\r\n\r\n\(html)"
             connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in connection.cancel() })
             if let outcome { self.finish(outcome) }

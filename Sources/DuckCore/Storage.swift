@@ -71,7 +71,7 @@ public final class KeychainStore: SecretStore, @unchecked Sendable {
         if status == errSecItemNotFound {
             var add = q
             add[kSecValueData as String] = data
-            add[kSecAttrLabel as String] = "Cyberduck Swift (\(key))"
+            add[kSecAttrLabel as String] = "FileVault (\(key))"
             SecItemAdd(add as CFDictionary, nil)
         }
     }

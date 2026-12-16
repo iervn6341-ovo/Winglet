@@ -2,10 +2,10 @@
 import PackageDescription
 
 let package = Package(
-    name: "CyberduckSwift",
+    name: "FileVault",
     platforms: [.macOS(.v26)],
     products: [
-        .executable(name: "Cyberduck", targets: ["CyberduckApp"]),
+        .executable(name: "FileVault", targets: ["CyberduckApp"]),
         .library(name: "DuckCore", targets: ["DuckCore"]),
     ],
     dependencies: [

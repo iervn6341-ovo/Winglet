@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds "Cyberduck Swift.app" from the Swift package and code-signs it.
+# Builds "FileVault.app" from the Swift package and code-signs it.
 #
 # Usage: scripts/build-app.sh [debug|release] [--choose-identity]   (default: release)
 #
@@ -25,7 +25,7 @@ for arg in "$@"; do
         *) echo "Usage: $0 [debug|release] [--choose-identity]" >&2; exit 2 ;;
     esac
 done
-APP="build/Cyberduck Swift.app"
+APP="build/FileVault.app"
 SAVED=".codesign-identity"
 
 # Valid code-signing identities as "SHA1<TAB>Name" lines.
@@ -79,16 +79,22 @@ else
     fi
 fi
 
-swift build -c "$CONFIG" --product Cyberduck
-BIN="$(swift build -c "$CONFIG" --show-bin-path)/Cyberduck"
+swift build -c "$CONFIG" --product FileVault
+BIN="$(swift build -c "$CONFIG" --show-bin-path)/FileVault"
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN" "$APP/Contents/MacOS/Cyberduck"
+cp "$BIN" "$APP/Contents/MacOS/FileVault"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
-if [ -f ../cyberduck-application.icns ]; then
-    cp ../cyberduck-application.icns "$APP/Contents/Resources/AppIcon.icns"
-fi
+# App icon: every size of the .icns is made from the 1024 px master.
+ICONSET="$(mktemp -d)/AppIcon.iconset"
+mkdir -p "$ICONSET"
+for size in 16 32 128 256 512; do
+    sips -z $size $size Resources/AppIcon.png --out "$ICONSET/icon_${size}x${size}.png" >/dev/null
+    sips -z $((size * 2)) $((size * 2)) Resources/AppIcon.png --out "$ICONSET/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
+rm -rf "$(dirname "$ICONSET")"
 codesign --force --sign "$IDENTITY" --timestamp=none "$APP"
 if [ "$IDENTITY" = "-" ]; then
     echo "Built $APP (ad-hoc signed)"
