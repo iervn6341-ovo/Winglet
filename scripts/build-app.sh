@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds "FileVault.app" from the Swift package and code-signs it.
+# Builds "Winglet.app" from the Swift package and code-signs it.
 #
 # Usage: scripts/build-app.sh [debug|release] [--choose-identity]   (default: release)
 #
@@ -25,7 +25,7 @@ for arg in "$@"; do
         *) echo "Usage: $0 [debug|release] [--choose-identity]" >&2; exit 2 ;;
     esac
 done
-APP="build/FileVault.app"
+APP="build/Winglet.app"
 SAVED=".codesign-identity"
 
 # Valid code-signing identities as "SHA1<TAB>Name" lines.
@@ -79,12 +79,12 @@ else
     fi
 fi
 
-swift build -c "$CONFIG" --product FileVault
-BIN="$(swift build -c "$CONFIG" --show-bin-path)/FileVault"
+swift build -c "$CONFIG" --product Winglet
+BIN="$(swift build -c "$CONFIG" --show-bin-path)/Winglet"
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN" "$APP/Contents/MacOS/FileVault"
+cp "$BIN" "$APP/Contents/MacOS/Winglet"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 # App icon: every size of the .icns is made from the 1024 px master.
 ICONSET="$(mktemp -d)/AppIcon.iconset"

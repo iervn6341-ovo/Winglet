@@ -2,10 +2,10 @@
 import PackageDescription
 
 let package = Package(
-    name: "FileVault",
+    name: "Winglet",
     platforms: [.macOS(.v26)],
     products: [
-        .executable(name: "FileVault", targets: ["CyberduckApp"]),
+        .executable(name: "Winglet", targets: ["CyberduckApp"]),
         .library(name: "DuckCore", targets: ["DuckCore"]),
     ],
     dependencies: [

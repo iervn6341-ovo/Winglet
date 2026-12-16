@@ -27,7 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let active = BrowserWindowController.all.reduce(0) { $0 + $1.model.transfers.activeCount }
         guard active > 0 else { return .terminateNow }
         let alert = NSAlert()
-        alert.messageText = "要結束 FileVault 嗎？"
+        alert.messageText = "要結束 Winglet 嗎？"
         alert.informativeText = "還有 \(active) 個傳輸正在進行，結束後會被取消。"
         let quit = alert.addButton(withTitle: "結束")
         quit.hasDestructiveAction = true
@@ -90,7 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let main = NSMenu()
 
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "關於 FileVault", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: "關於 Winglet", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "設定…", action: #selector(showSettings(_:)), keyEquivalent: ",")
         appMenu.addItem(.separator())
@@ -99,13 +99,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.servicesMenu = services.submenu
         appMenu.addItem(services)
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "隱藏 FileVault", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: "隱藏 Winglet", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         let hideOthers = appMenu.addItem(withTitle: "隱藏其他", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
         hideOthers.keyEquivalentModifierMask = [.command, .option]
         appMenu.addItem(withTitle: "顯示全部", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "結束 FileVault", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        main.addItem(submenu(appMenu, title: "FileVault"))
+        appMenu.addItem(withTitle: "結束 Winglet", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        main.addItem(submenu(appMenu, title: "Winglet"))
 
         let file = NSMenu(title: "檔案")
         file.addItem(withTitle: "新增分頁", action: #selector(newTab(_:)), keyEquivalent: "t")

@@ -1,6 +1,6 @@
-# FileVault
+# Winglet
 
-FileVault：以 Swift 重新撰寫的 Cyberduck macOS 原生版本（第一階段）。和 Java 版並存、互不影響。
+Winglet：以 Swift 重新撰寫的 Cyberduck macOS 原生版本（第一階段）。和 Java 版並存、互不影響。
 
 ## 功能
 
@@ -33,8 +33,8 @@ UI 依照專案 `macos-ui-design` skill：
 
 ```bash
 cd CyberduckSwift
-scripts/build-app.sh          # 產生 build/FileVault.app（release）
-open "build/FileVault.app"
+scripts/build-app.sh          # 產生 build/Winglet.app（release）
+open "build/Winglet.app"
 ```
 
 **圖示**：`Resources/AppIcon.png`（1024×1024，依 macOS 格線留 100 px 邊距）；建置時由它產生各尺寸的 `AppIcon.icns`。
@@ -51,7 +51,7 @@ DUCK_LIVE=1 swift test --filter LiveServerTests    # 連到公開唯讀測試伺
 ```
 
 開發時若要和平常使用的 App 分開資料（帳號清單、known_hosts），可設定 `CYBERDUCK_SWIFT_SUPPORT_DIR` 指向另一個資料夾，例如
-`open -n --env CYBERDUCK_SWIFT_SUPPORT_DIR=/tmp/duck-dev "build/FileVault.app"`。密碼仍存在同一個「鑰匙圈」服務中。
+`open -n --env CYBERDUCK_SWIFT_SUPPORT_DIR=/tmp/duck-dev "build/Winglet.app"`。密碼仍存在同一個「鑰匙圈」服務中。
 
 ## 雲端服務設定
 
@@ -77,4 +77,4 @@ Google Drive、Dropbox、OneDrive 需要你自己註冊的 OAuth 應用程式用
 - SFTP 使用 [Citadel](https://github.com/orlandos-nl/Citadel)；它依賴第三方的 `swift-nio-ssh` fork，升級前請審視。
 - 主機金鑰採「首次信任」並存在 `~/Library/Application Support/Cyberduck Swift/known_hosts.json`，不讀取 `~/.ssh/known_hosts`。
 - 改用另一張憑證（或 ad-hoc）簽章後，之前存的密碼第一次讀取時鑰匙圈會再詢問一次。
-- 改名為 FileVault 後，內部識別仍沿用舊值，讓既有帳號與密碼不受影響：Bundle ID `local.cyberduck.swift`、資料夾 `~/Library/Application Support/Cyberduck Swift`、鑰匙圈服務 `CyberduckSwift`。
+- 改名為 Winglet 後，內部識別仍沿用舊值，讓既有帳號與密碼不受影響：Bundle ID `local.cyberduck.swift`、資料夾 `~/Library/Application Support/Cyberduck Swift`、鑰匙圈服務 `CyberduckSwift`。
