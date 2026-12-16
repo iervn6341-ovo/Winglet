@@ -10,6 +10,8 @@
     <string>Winglet</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
+    <key>CFBundleIconName</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>local.cyberduck.swift</string>
     <key>CFBundleInfoDictionaryVersion</key>

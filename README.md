@@ -37,7 +37,7 @@ scripts/build-app.sh          # 產生 build/Winglet.app（release）
 open "build/Winglet.app"
 ```
 
-**圖示**：`Resources/AppIcon.png`（1024×1024，依 macOS 格線留 100 px 邊距）；建置時由它產生各尺寸的 `AppIcon.icns`。
+**圖示**：`Resources/AppIcon.icon`（Icon Composer 格式，可用 Xcode 附的 Icon Composer 開啟編輯），建置時由 `actool` 編成 `Assets.car` 與舊系統用的 `AppIcon.icns`。macOS 26 只會把 `Assets.car` 的新式圖示畫成滿版；單用 `.icns` 會被縮小放進灰色底板。
 
 **簽章**：第一次在終端機執行 `build-app.sh` 時，會列出這台 Mac 的簽章憑證讓你選，選擇記在 `.codesign-identity`（不進 git）；要重選加 `--choose-identity`，也可用環境變數 `CODESIGN_IDENTITY`（憑證名稱、SHA-1，或 `-` 表示 ad-hoc）。沒有終端機時（例如 CI）用 ad-hoc。
 

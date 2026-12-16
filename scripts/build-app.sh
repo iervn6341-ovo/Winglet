@@ -86,15 +86,14 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Winglet"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
-# App icon: every size of the .icns is made from the 1024 px master.
-ICONSET="$(mktemp -d)/AppIcon.iconset"
-mkdir -p "$ICONSET"
-for size in 16 32 128 256 512; do
-    sips -z $size $size Resources/AppIcon.png --out "$ICONSET/icon_${size}x${size}.png" >/dev/null
-    sips -z $((size * 2)) $((size * 2)) Resources/AppIcon.png --out "$ICONSET/icon_${size}x${size}@2x.png" >/dev/null
-done
-iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
-rm -rf "$(dirname "$ICONSET")"
+# App icon: Resources/AppIcon.icon (Icon Composer format) compiled by actool into Assets.car,
+# plus an AppIcon.icns for older systems. macOS 26 shows a plain .icns shrunk inside a grey plate.
+PARTIAL="$(mktemp)"
+xcrun actool Resources/AppIcon.icon --compile "$APP/Contents/Resources" \
+    --platform macosx --minimum-deployment-target 26.0 \
+    --app-icon AppIcon --output-partial-info-plist "$PARTIAL" \
+    --output-format human-readable-text >/dev/null
+rm -f "$PARTIAL"
 codesign --force --sign "$IDENTITY" --timestamp=none "$APP"
 if [ "$IDENTITY" = "-" ]; then
     echo "Built $APP (ad-hoc signed)"
