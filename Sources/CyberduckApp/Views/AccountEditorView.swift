@@ -6,6 +6,9 @@ struct AccountEditorView: View {
     let original: Account?
     let onFinish: (_ saved: Account?) -> Void
     let openSettings: () -> Void
+    /// Tallest the sheet may be; the modules scroll beyond it.
+    let maxHeight: CGFloat
+    @State private var modulesHeight: CGFloat = 0
 
     @State private var draft: Account
     @State private var secret: String
@@ -15,8 +18,10 @@ struct AccountEditorView: View {
     @State private var signedInNow = false
     @State private var confirmDiscard = false
 
-    init(original: Account?, onFinish: @escaping (Account?) -> Void, openSettings: @escaping () -> Void) {
+    init(original: Account?, onFinish: @escaping (Account?) -> Void, openSettings: @escaping () -> Void,
+         maxHeight: CGFloat = 640) {
         self.original = original
+        self.maxHeight = maxHeight
         self.onFinish = onFinish
         self.openSettings = openSettings
         let account = original ?? Account()
@@ -40,36 +45,64 @@ struct AccountEditorView: View {
         return draft.validationMessage == nil
     }
 
+    private static let kindOptions: [DropdownOption<ConnectionKind>] =
+        [ConnectionKind.sftp, .ftp, .ftpsExplicit, .ftpsImplicit].map {
+            DropdownOption(value: $0, title: $0.displayName, symbol: $0.symbolName, section: "伺服器")
+        } + [ConnectionKind.googleDrive, .dropbox, .oneDrive].map {
+            DropdownOption(value: $0, title: $0.displayName, symbol: $0.symbolName, section: "雲端硬碟")
+        }
+
+    private var authSelection: Binding<Int> {
+        Binding(get: { draft.sshAuthentication == .password ? 0 : 1 },
+                set: { draft.sshAuthentication = $0 == 0 ? .password : .privateKey })
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            Form {
-                Section {
-                    Picker("類型", selection: $draft.kind) {
-                        Section("伺服器") {
-                            ForEach([ConnectionKind.sftp, .ftp, .ftpsExplicit, .ftpsImplicit]) { Text($0.displayName).tag($0) }
+        VStack(alignment: .leading, spacing: 0) {
+            Text(original == nil ? "新增帳號" : "編輯帳號")
+                .font(Typo.pageTitle)
+                .padding([.horizontal, .top], 20)
+                .padding(.bottom, 14)
+            ScrollView {
+            GlassGroup(spacing: 12) {
+                VStack(spacing: 12) {
+                    GlassModuleView(title: "帳號", symbol: "person.crop.circle") {
+                        ModuleRow(label: "類型") {
+                            GlassDropdown(label: "類型", selection: $draft.kind, options: Self.kindOptions)
+                                .disabled(original != nil && original!.kind.isCloud)
                         }
-                        Section("雲端硬碟") {
-                            ForEach([ConnectionKind.googleDrive, .dropbox, .oneDrive]) { Text($0.displayName).tag($0) }
+                        ModuleRow(label: "顯示名稱") {
+                            StableTextField(placeholder: "選填，例如「公司主機」", text: $draft.name)
                         }
                     }
-                    .disabled(original != nil && original!.kind.isCloud)
-                    TextField("顯示名稱", text: $draft.name, prompt: Text("選填，例如「公司主機」"))
-                }
-                if draft.kind.isCloud {
-                    cloudSection
-                } else {
-                    serverSection
+                    // The type dropdown opens over the modules below it.
+                    .zIndex(1)
+                    if draft.kind.isCloud {
+                        cloudModule
+                    } else {
+                        serverModules
+                    }
                 }
             }
-            .formStyle(.grouped)
+            .padding(.horizontal, 20)
+            // Room for the type dropdown, which opens over the modules below it.
+            .padding(.bottom, 4)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { modulesHeight = $0 }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: min(max(modulesHeight, 120), maxHeight - 150))
 
             if let message = draft.kind.isCloud ? nil : draft.validationMessage, isDirty {
-                Text(message).font(.callout).foregroundStyle(.secondary).padding(.horizontal, 20)
+                Label(message, systemImage: "info.circle")
+                    .font(Typo.meta)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 24)
+                    .padding(.top, 10)
             }
             actionRow
         }
-        .frame(width: 520)
-        .frame(minHeight: 420)
+        .frame(width: 540)
+        .fixedSize(horizontal: false, vertical: true)
         .onChange(of: draft.kind) { old, new in
             if draft.port == old.defaultPort { draft.port = new.defaultPort }
             if old.isCloud != new.isCloud { draft.cloudIdentity = "" }
@@ -77,118 +110,131 @@ struct AccountEditorView: View {
         .overlay {
             if confirmDiscard { discardConfirmation }
         }
+        .animation(.easeOut(duration: 0.15), value: confirmDiscard)
     }
 
-    // MARK: Sections
+    // MARK: Modules
 
-    private var serverSection: some View {
-        Group {
-            Section("伺服器") {
-                TextField("位址", text: $draft.host, prompt: Text("sftp.example.com"))
-                    .textContentType(.URL)
-                TextField("連接埠", value: $draft.port, format: .number.grouping(.never))
-                TextField("起始路徑", text: $draft.initialPath, prompt: Text("選填，例如 /var/www"))
+    @ViewBuilder
+    private var serverModules: some View {
+        GlassModuleView(title: "伺服器", symbol: "server.rack") {
+            ModuleRow(label: "位址") {
+                StableTextField(placeholder: "sftp.example.com", text: $draft.host)
             }
-            Section("登入") {
-                TextField("使用者名稱", text: $draft.username,
-                          prompt: Text(draft.kind == .sftp ? "必填" : "留空則以匿名登入"))
-                    .textContentType(.username)
-                if draft.kind == .sftp {
-                    Picker("驗證方式", selection: $draft.sshAuthentication) {
-                        Text("密碼").tag(SSHAuthentication.password)
-                        Text("私密金鑰").tag(SSHAuthentication.privateKey)
-                    }
-                    .pickerStyle(.segmented)
-                    if draft.sshAuthentication == .privateKey {
-                        HStack {
-                            TextField("私密金鑰", text: $draft.privateKeyPath, prompt: Text("~/.ssh/id_ed25519"))
-                            Button("選擇…", action: choosePrivateKey)
+            ModuleRow(label: "連接埠") {
+                StableNumberField(placeholder: "\(draft.kind.defaultPort)", value: $draft.port)
+            }
+            ModuleRow(label: "起始路徑") {
+                StableTextField(placeholder: "選填，例如 /var/www", text: $draft.initialPath)
+            }
+        }
+        GlassModuleView(title: "登入", symbol: "key") {
+            ModuleRow(label: "使用者名稱") {
+                StableTextField(placeholder: draft.kind == .sftp ? "必填" : "留空則以匿名登入", text: $draft.username)
+            }
+            if draft.kind == .sftp {
+                ModuleRow(label: "驗證方式") {
+                    NativeSegmentedTabs(labels: ["密碼", "私密金鑰"], selection: authSelection,
+                                        accessibilityLabel: "驗證方式")
+                        .fixedSize()
+                }
+                if draft.sshAuthentication == .privateKey {
+                    ModuleRow(label: "私密金鑰") {
+                        HStack(spacing: 8) {
+                            StableTextField(placeholder: "~/.ssh/id_ed25519", text: $draft.privateKeyPath, monospaced: true)
+                            Button("選擇…", action: choosePrivateKey).innerAction()
                         }
                     }
                 }
-                SecureField(draft.kind == .sftp && draft.sshAuthentication == .privateKey ? "金鑰密語" : "密碼",
-                            text: $secret, prompt: Text("儲存在「鑰匙圈」中"))
-                    .textContentType(.password)
+            }
+            ModuleRow(label: draft.kind == .sftp && draft.sshAuthentication == .privateKey ? "金鑰密語" : "密碼") {
+                StableTextField(placeholder: "儲存在「鑰匙圈」中", text: $secret, secure: true)
             }
         }
     }
 
-    private var cloudSection: some View {
-        Section("登入 \(draft.kind.shortName)") {
+    private var cloudModule: some View {
+        GlassModuleView(title: "登入 \(draft.kind.shortName)", symbol: draft.kind.symbolName) {
             if !oauthConfigured {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 6) {
                     Label("尚未設定 \(draft.kind.shortName) 的 OAuth 用戶端 ID。", systemImage: "exclamationmark.triangle")
+                        .font(Typo.body)
                     Text("雲端服務需要你自己註冊的應用程式用戶端 ID 才能登入。")
-                        .font(.callout).foregroundStyle(.secondary)
+                        .font(Typo.meta).foregroundStyle(.secondary)
                     Button("開啟雲端服務設定…", action: openSettings)
-                        .glassCapsuleButton()
+                        .innerAction()
+                        .padding(.top, 2)
                 }
             }
-            LabeledContent("帳號") {
+            ModuleRow(label: "帳號") {
                 if draft.cloudIdentity.isEmpty {
-                    Text("尚未登入").foregroundStyle(.secondary)
+                    Text("尚未登入").font(Typo.body).foregroundStyle(.secondary)
                 } else {
-                    Text(draft.cloudIdentity).textSelection(.enabled)
+                    Text(draft.cloudIdentity).font(Typo.body).textSelection(.enabled).lineLimit(1)
                 }
             }
-            HStack {
+            HStack(spacing: 10) {
+                if signingIn {
+                    ProgressView().controlSize(.small)
+                    Text("請在瀏覽器中完成登入…").font(Typo.meta).foregroundStyle(.secondary)
+                    Button("取消登入") { signInTask?.cancel() }.innerAction()
+                }
+                Spacer()
                 Button(draft.cloudIdentity.isEmpty ? "以瀏覽器登入…" : "重新登入…", action: signIn)
                     .glassCapsuleButton(prominent: draft.cloudIdentity.isEmpty)
                     .disabled(signingIn || !oauthConfigured)
-                if signingIn {
-                    ProgressView().controlSize(.small)
-                    Text("請在瀏覽器中完成登入…").foregroundStyle(.secondary)
-                    Button("取消") { signInTask?.cancel() }.buttonStyle(.borderless)
-                }
             }
             if let signInError {
-                Text(signInError).font(.callout).foregroundStyle(.red).textSelection(.enabled)
+                Text(signInError).font(Typo.meta).foregroundStyle(.red).textSelection(.enabled)
             }
         }
     }
 
-    // MARK: Actions (Cancel / Save, per the accepted glass action row)
+    // MARK: Actions (accepted Cancel / Save glass row)
 
     private var actionRow: some View {
         HStack(spacing: 8) {
             Spacer()
             Button("取消", action: cancel)
-                .glassCapsuleButton()
+                .nativeConfirmButton(.neutral)
                 .keyboardShortcut(.cancelAction)
             Button("儲存", action: save)
-                .glassCapsuleButton(prominent: true)
+                .nativeConfirmButton(.prominent)
                 .keyboardShortcut(.defaultAction)
                 .disabled(!canSave)
         }
-        .controlSize(.large)
-        .padding(16)
+        .padding(20)
     }
 
-    /// Unsaved-changes confirmation: Cancel / Don't Save / Save.
+    /// Unsaved-changes confirmation: Cancel / Don't Save / Save, trailing capsules.
     private var discardConfirmation: some View {
         ZStack {
-            Color.black.opacity(0.15).ignoresSafeArea()
-            VStack(alignment: .leading, spacing: 14) {
-                Text("要儲存對帳號的變更嗎？").font(.headline)
-                Text("如果不儲存，剛才的修改會被捨棄。").foregroundStyle(.secondary)
+            Color.black.opacity(0.18).ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 10) {
+                Text("要儲存對帳號的變更嗎？").font(Typo.section)
+                Text("選「不儲存」會捨棄剛才的修改；選「取消」可以繼續編輯。")
+                    .font(Typo.meta)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 8) {
                     Spacer()
                     Button("取消") { confirmDiscard = false }
-                        .glassCapsuleButton()
+                        .nativeConfirmButton(.neutral)
                         .keyboardShortcut(.cancelAction)
                     Button("不儲存", role: .destructive) { discard() }
-                        .glassCapsuleButton()
-                        .foregroundStyle(.red)
+                        .nativeConfirmButton(.destructive)
                     Button("儲存") { confirmDiscard = false; save() }
-                        .glassCapsuleButton(prominent: true)
+                        .nativeConfirmButton(.prominent)
                         .keyboardShortcut(.defaultAction)
                         .disabled(!canSave)
                 }
-                .controlSize(.large)
+                .padding(.top, 6)
             }
-            .padding(20)
-            .frame(width: 380)
-            .glassModule(cornerRadius: 20)
+            .padding(GlassTokens.moduleInset + 4)
+            .frame(width: 400)
+            .glassModule()
+            .shadow(color: .black.opacity(0.2), radius: 20, y: 8)
+            .transition(.scale(scale: 0.94).combined(with: .opacity))
         }
     }
 

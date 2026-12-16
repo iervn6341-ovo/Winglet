@@ -4,7 +4,7 @@ import SwiftUI
 import DuckCore
 
 extension NSToolbarItem.Identifier {
-    static let pages = NSToolbarItem.Identifier("pages")
+    static let activity = NSToolbarItem.Identifier("activity")
     static let refresh = NSToolbarItem.Identifier("refresh")
     static let newFolder = NSToolbarItem.Identifier("newFolder")
     static let upload = NSToolbarItem.Identifier("upload")
@@ -23,7 +23,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSToo
 
     let model = BrowserModel()
     private let commands = CommandsProxy()
-    private var pagesGroup: NSToolbarItemGroup?
+    private weak var activityItem: NSToolbarItem?
     private var cancellables = Set<AnyCancellable>()
     private var closingConfirmed = false
 
@@ -70,9 +70,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSToo
         model.objectWillChange
             .receive(on: RunLoop.main)
             .sink { [weak self] in
-                self?.syncPageSelection()
+                self?.syncActivityItem()
                 self?.window?.toolbar?.validateVisibleItems()
             }
+            .store(in: &cancellables)
+        // Transfer progress lives on its own object; keep the toolbar badge current with it.
+        model.transfers.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] in self?.syncActivityItem() }
             .store(in: &cancellables)
         updateTitle()
         Self.all.append(self)
@@ -156,7 +161,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSToo
         }, openSettings: {
             if let host { content.dismiss(host) }
             AppDelegate.shared?.showSettings(page: 1)
-        })
+        }, maxHeight: (window?.contentLayoutRect.height ?? 640) - 20)
         let controller = NSHostingController(rootView: editor)
         controller.title = account == nil ? "新增帳號" : "編輯帳號"
         host = controller
@@ -231,22 +236,31 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSToo
     @objc func disconnect(_ sender: Any?) { Task { await model.disconnect() } }
     @objc func newAccount(_ sender: Any?) { editAccount(nil) }
 
-    @objc func selectPage(_ sender: Any?) {
-        let index: Int
-        if let group = sender as? NSToolbarItemGroup {
-            index = group.selectedIndex
-        } else if let item = sender as? NSMenuItem {
-            index = item.tag
-        } else {
-            return
-        }
-        if let page = BrowserPage(rawValue: index) { model.page = page }
+    /// Toolbar button: opens the activity panel on its last page, or closes it.
+    @objc func toggleActivity(_ sender: Any?) { animateActivity { $0.toggleActivity() } }
+
+    /// View menu: shows the tagged page, or closes the panel when it is already showing.
+    @objc func selectActivity(_ sender: Any?) {
+        guard let item = sender as? NSMenuItem, let page = ActivityPage(rawValue: item.tag) else { return }
+        animateActivity { $0.toggleActivity(page) }
     }
 
-    private func syncPageSelection() {
+    private func animateActivity(_ change: (BrowserModel) -> Void) {
+        withAnimation(ActivityPanel.motion) { change(model) }
+    }
+
+    /// Mirrors panel state on the toolbar button and shows the number of running transfers as a badge.
+    private func syncActivityItem() {
         DispatchQueue.main.async { [weak self] in
-            guard let self, let group = self.pagesGroup, group.selectedIndex != self.model.page.rawValue else { return }
-            group.selectedIndex = self.model.page.rawValue
+            guard let self, let item = self.activityItem else { return }
+            let open = self.model.activity != nil
+            let symbol = open ? "sidebar.left" : "arrow.up.arrow.down"
+            if item.image?.accessibilityDescription != (open ? "關閉傳輸與紀錄" : "傳輸與紀錄") {
+                item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: open ? "關閉傳輸與紀錄" : "傳輸與紀錄")
+            }
+            let active = self.model.transfers.activeCount
+            item.badge = active > 0 ? .count(active) : nil
+            item.toolTip = active > 0 ? "傳輸與紀錄（\(active) 個進行中）" : "傳輸與紀錄"
         }
     }
 
@@ -268,8 +282,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSToo
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool { isEnabled(item.action) }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        if item.action == #selector(selectPage(_:)) {
-            item.state = item.tag == model.page.rawValue ? .on : .off
+        if item.action == #selector(selectActivity(_:)) {
+            item.state = item.tag == model.activity?.rawValue ? .on : .off
             return true
         }
         return isEnabled(item.action)
@@ -284,7 +298,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSToo
     // MARK: Toolbar
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .sidebarTrackingSeparator, .pages, .flexibleSpace,
+        [.toggleSidebar, .sidebarTrackingSeparator, .activity, .flexibleSpace,
          .refresh, .newFolder, .upload, .download, .delete, .disconnect, .search]
     }
 
@@ -295,17 +309,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSToo
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
         switch id {
-        case .pages:
-            // Page switcher: native toolbar item group with the tabs role (Activity Monitor look on macOS 27).
-            let titles = BrowserPage.allCases.map(\.title)
-            let group = NSToolbarItemGroup(itemIdentifier: id, titles: titles, selectionMode: .selectOne,
-                                           labels: titles, target: self, action: #selector(selectPage(_:)))
-            group.controlRepresentation = .expanded
-            if #available(macOS 27.0, *) { group.role = .tabs }
-            group.selectedIndex = model.page.rawValue
-            group.label = "頁面"
-            pagesGroup = group
-            return group
+        case .activity:
+            // Opens the transfers / log panel that slides out from the leading edge of the content.
+            let item = button(id, "傳輸與紀錄", "arrow.up.arrow.down", #selector(toggleActivity(_:)))
+            activityItem = item
+            return item
         case .refresh: return button(id, "重新整理", "arrow.clockwise", #selector(refresh(_:)))
         case .newFolder: return button(id, "新增資料夾", "folder.badge.plus", #selector(newFolder(_:)))
         case .upload: return button(id, "上傳", "square.and.arrow.up", #selector(upload(_:)))

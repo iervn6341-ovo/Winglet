@@ -24,6 +24,7 @@ final class TransferItem: ObservableObject, Identifiable {
     @Published var state: TransferState = .queued
     fileprivate var work: (() async throws -> Void)?
     fileprivate var task: Task<Void, Never>?
+    fileprivate var waiters: [CheckedContinuation<Void, Error>] = []
     private var lastUpdate = Date.distantPast
 
     init(name: String, direction: TransferDirection, totalBytes: Int64?, localURL: URL) {
@@ -95,9 +96,30 @@ final class TransferManager: ObservableObject {
                     try? FileManager.default.removeItem(at: item.localURL)
                 }
                 item.work = nil
+                let waiters = item.waiters
+                item.waiters = []
+                for waiter in waiters {
+                    switch item.state {
+                    case .finished: waiter.resume()
+                    case .failed(let message): waiter.resume(throwing: DuckError.protocolError(message))
+                    default: waiter.resume(throwing: CancellationError())
+                    }
+                }
                 self?.onFinished?(item)
                 self?.pump()
             }
+        }
+    }
+
+    /// Enqueues a transfer and waits until it has finished (used by drag and drop to Finder).
+    func run(_ item: TransferItem, work: @escaping () async throws -> Void) async throws {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                item.waiters.append(cont)
+                enqueue(item, work: work)
+            }
+        } onCancel: {
+            Task { @MainActor in item.cancel() }
         }
     }
 

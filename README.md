@@ -7,15 +7,26 @@
 - **協定**：SFTP（密碼或 OpenSSH 格式的 Ed25519／RSA 私密金鑰）、FTP、FTPS（明確 TLS／隱含 TLS）、Google Drive、Dropbox、OneDrive
 - **帳號管理、快速登入**：在側邊欄存放帳號，按兩下即可連線；「檔案 › 快速連線」可用 ⌥⌘1…9。密碼與 OAuth 權杖存在「鑰匙圈」
 - **分頁多開連線**：每個視窗分頁是一條獨立連線（macOS 原生視窗分頁），可用 ⌘T、分頁列的「+」或「合併所有視窗」
-- **檔案操作**：瀏覽、篩選、下載／上傳（含資料夾、拖放上傳）、新增資料夾、重新命名、刪除；雲端服務的刪除會移到垃圾桶
-- **傳輸與紀錄頁**：傳輸進度可取消；紀錄頁顯示通訊內容（不記錄密碼）
+- **檔案操作**：瀏覽、篩選、下載／上傳（含資料夾）、新增資料夾、重新命名、刪除；雲端服務的刪除會移到垃圾桶
+- **拖放**：從 Finder 拖進檔案清單即上傳；把檔案或資料夾從清單拖到 Finder，放下時才直接下載到該位置（`NSFilePromiseProvider`）
+- **傳輸與紀錄面板**：按工具列的「傳輸與紀錄」（或 ⌘1／⌘2）從左側滑出；傳輸可取消，進行中的數量會顯示在按鈕徽章上；紀錄顯示通訊內容（不記錄密碼）
 - 結束 App 時**沒有贊助視窗**；只有在傳輸仍在進行時才會詢問
 
-UI 依照專案 `macos-ui-design` skill：頁面切換使用 `NSToolbarItemGroup`（macOS 27 上 `role = .tabs`）、原生工具列搜尋欄、Liquid Glass 圓形圖示按鈕與膠囊按鈕、未儲存變更的「取消／不儲存／儲存」確認。
+UI 依照專案 `macos-ui-design` skill：
+
+| 元件 | 做法 |
+| --- | --- |
+| 分頁切換（設定視窗、傳輸／紀錄、SSH 驗證方式） | 原生 `NSToolbarItemGroup`／`NSSegmentedControl`，macOS 27 上 `role = .tabs`，工具列外自行補上 hover pill |
+| 動作按鈕 | B3/B4：原生 Liquid Glass 材質上的自訂膠囊文字按鈕與圓形圖示按鈕，提供柔和焦點邊（不用藍色光暈）、hover 與按壓回饋 |
+| 未儲存變更確認 | 原生 `.glass`／`.glassProminent` 膠囊列：取消、紅字不儲存、藍色儲存 |
+| 帳號編輯、設定 | Control Center 式玻璃模組，取代 grouped `Form`；一般尺寸原生開關 |
+| 下拉選單 | 共用玻璃下拉（M2/M1）：hover 比選取淡、鍵盤上下／Return／Esc |
+| 輸入框 | I1 膠囊輸入面＋柔和焦點邊；工具列搜尋欄維持系統樣式 |
+| 側邊欄 | D1：會移動的玻璃選取膠囊、玻璃動作列；檔案表格與紀錄維持穩定的閱讀底面 |
 
 ## 建置與執行
 
-需要 Xcode 26 以上（macOS 26 SDK 才有 Liquid Glass API）。
+需要 Xcode 26 以上，App 最低支援 macOS 26（Liquid Glass API）；`role = .tabs` 在 macOS 27 才有，舊版退回一般分段控制。
 
 ```bash
 cd CyberduckSwift
@@ -29,6 +40,9 @@ open "build/Cyberduck Swift.app"
 swift test                                         # 單元測試
 DUCK_LIVE=1 swift test --filter LiveServerTests    # 連到公開唯讀測試伺服器 test.rebex.net
 ```
+
+開發時若要和平常使用的 App 分開資料（帳號清單、known_hosts），可設定 `CYBERDUCK_SWIFT_SUPPORT_DIR` 指向另一個資料夾，例如
+`open -n --env CYBERDUCK_SWIFT_SUPPORT_DIR=/tmp/duck-dev "build/Cyberduck Swift.app"`。密碼仍存在同一個「鑰匙圈」服務中。
 
 ## 雲端服務設定
 

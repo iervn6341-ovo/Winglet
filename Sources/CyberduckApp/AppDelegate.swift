@@ -138,8 +138,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         main.addItem(submenu(edit, title: "編輯"))
 
         let view = NSMenu(title: "顯示方式")
-        for page in BrowserPage.allCases {
-            let item = view.addItem(withTitle: page.title, action: #selector(BrowserWindowController.selectPage(_:)),
+        for page in ActivityPage.allCases {
+            let item = view.addItem(withTitle: "顯示\(page.title)", action: #selector(BrowserWindowController.selectActivity(_:)),
                                     keyEquivalent: String(page.rawValue + 1))
             item.tag = page.rawValue
         }

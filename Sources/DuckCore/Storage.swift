@@ -71,9 +71,15 @@ public final class MemorySecretStore: SecretStore, @unchecked Sendable {
 
 /// Application Support folder for the Swift app.
 public enum AppPaths {
+    /// `CYBERDUCK_SWIFT_SUPPORT_DIR` points a development or review build at its own data folder.
     public static var supportDirectory: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let dir = base.appendingPathComponent("Cyberduck Swift", isDirectory: true)
+        let dir: URL
+        if let custom = ProcessInfo.processInfo.environment["CYBERDUCK_SWIFT_SUPPORT_DIR"], !custom.isEmpty {
+            dir = URL(fileURLWithPath: custom, isDirectory: true)
+        } else {
+            let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            dir = base.appendingPathComponent("Cyberduck Swift", isDirectory: true)
+        }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }

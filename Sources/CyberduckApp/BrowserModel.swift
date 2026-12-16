@@ -1,15 +1,16 @@
 import AppKit
 import Combine
 import DuckCore
+import UniformTypeIdentifiers
 
-enum BrowserPage: Int, CaseIterable, Identifiable {
-    case files, transfers, log
+/// Pages of the activity panel that slides out from the leading edge of the browser.
+enum ActivityPage: Int, CaseIterable, Identifiable {
+    case transfers, log
 
     var id: Int { rawValue }
 
     var title: String {
         switch self {
-        case .files: return "檔案"
         case .transfers: return "傳輸"
         case .log: return "紀錄"
         }
@@ -27,7 +28,7 @@ struct TranscriptLine: Identifiable {
     let text: String
 }
 
-/// Protocol transcript shown on the "紀錄" page.
+/// Protocol transcript shown on the activity panel's "紀錄" page.
 final class TranscriptLog: ObservableObject, TranscriptSink, @unchecked Sendable {
     @MainActor @Published private(set) var lines: [TranscriptLine] = []
     static let limit = 3000
@@ -67,7 +68,25 @@ final class BrowserModel: ObservableObject {
     @Published private(set) var isLoading = false
     @Published var selection = Set<RemoteItem.ID>()
     @Published var filter = ""
-    @Published var page: BrowserPage = .files
+    /// The open activity panel page, or nil when the panel is closed.
+    @Published var activity: ActivityPage?
+    /// Last page shown in the activity panel; reopening the panel returns to it.
+    var lastActivity: ActivityPage = .transfers
+
+    func showActivity(_ page: ActivityPage?) {
+        if let page { lastActivity = page }
+        activity = page
+    }
+
+    /// Without a page: opens the last page or closes the panel.
+    /// With a page: shows it, or closes the panel when that page is already showing.
+    func toggleActivity(_ page: ActivityPage? = nil) {
+        if let page {
+            showActivity(activity == page ? nil : page)
+        } else {
+            showActivity(activity == nil ? lastActivity : nil)
+        }
+    }
     @Published var banner: String?
 
     let transfers = TransferManager()
@@ -125,7 +144,6 @@ final class BrowserModel: ObservableObject {
         if fs != nil { await disconnect() }
         self.account = account
         state = .connecting
-        page = .files
         banner = nil
         onChange?()
         let services = AppServices.shared
@@ -275,7 +293,7 @@ final class BrowserModel: ObservableObject {
     func download(_ targets: [RemoteItem]) {
         guard let fs, !targets.isEmpty else { return }
         let folder = AppServices.shared.preferences.downloadFolder
-        page = targets.count == 1 && !targets[0].isDirectory ? page : .transfers
+        if !(targets.count == 1 && !targets[0].isDirectory) { showActivity(.transfers) }
         Task {
             for item in targets { await enqueueDownload(item, into: folder, fs: fs) }
         }
@@ -304,7 +322,7 @@ final class BrowserModel: ObservableObject {
 
     func upload(_ urls: [URL]) {
         guard let fs, let dir = currentDirectory, !urls.isEmpty else { return }
-        page = .transfers
+        showActivity(.transfers)
         Task {
             for url in urls { await enqueueUpload(url, into: dir, fs: fs) }
         }
@@ -365,5 +383,39 @@ final class BrowserModel: ObservableObject {
             n += 1
         }
         return candidate
+    }
+}
+
+// MARK: Drag out to Finder
+
+extension BrowserModel {
+    /// File name a dragged item gets in the drop destination.
+    func promisedName(for item: RemoteItem) -> String {
+        let name = fs?.localName(for: item) ?? item.name
+        return name.replacingOccurrences(of: "/", with: "-")
+    }
+
+    /// Fulfils a file promise from a drag to Finder: downloads `item` (recursively for folders)
+    /// straight to `url`, the location the drop target chose. Each file shows in the transfers panel.
+    func fulfilPromise(_ item: RemoteItem, at url: URL) async throws {
+        guard let fs else { throw DuckError.notConnected }
+        try await write(item, to: url, fs: fs)
+    }
+
+    private func write(_ item: RemoteItem, to local: URL, fs: RemoteFileSystem) async throws {
+        if item.isDirectory {
+            try FileManager.default.createDirectory(at: local, withIntermediateDirectories: true)
+            for child in try await fs.list(item) {
+                try Task.checkCancellation()
+                let name = fs.localName(for: child).replacingOccurrences(of: "/", with: "-")
+                try await write(child, to: local.appendingPathComponent(name, isDirectory: child.isDirectory), fs: fs)
+            }
+            return
+        }
+        let transfer = TransferItem(name: local.lastPathComponent, direction: .download, totalBytes: item.size, localURL: local)
+        let progress = transfer.progressHandler()
+        try await transfers.run(transfer) {
+            try await fs.download(item, to: local, progress: progress)
+        }
     }
 }
