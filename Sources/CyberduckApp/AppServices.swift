@@ -7,14 +7,21 @@ import DuckCore
 final class AppServices {
     static let shared = AppServices()
 
-    let secrets: SecretStore = KeychainStore()
+    let preferences = Preferences()
+    /// Passwords: session first, then the Keychain when "使用鑰匙圈" is on. OAuth tokens always use the Keychain.
+    let credentials: CredentialStore
+    var secrets: SecretStore { credentials }
     let hostKeys = HostKeyStore()
     lazy var oauthConfig = OAuthAppConfigStore(secrets: secrets)
     let accounts: AccountsModel
-    let preferences = Preferences()
+    private var cancellables = Set<AnyCancellable>()
 
     private init() {
+        credentials = CredentialStore(keychain: KeychainStore(), useKeychain: preferences.useKeychain)
         accounts = AccountsModel(repository: AccountRepository())
+        preferences.$useKeychain
+            .sink { [credentials] in credentials.useKeychain = $0 }
+            .store(in: &cancellables)
     }
 }
 
@@ -83,6 +90,10 @@ final class Preferences: ObservableObject {
     @Published var concurrentTransfers: Int {
         didSet { defaults.set(concurrentTransfers, forKey: "concurrentTransfers") }
     }
+    /// Cyberduck's `connection.login.keychain`: read and save login passwords in the Keychain.
+    @Published var useKeychain: Bool {
+        didSet { defaults.set(useKeychain, forKey: "useKeychain") }
+    }
 
     init() {
         let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
@@ -91,5 +102,6 @@ final class Preferences: ObservableObject {
         showHiddenFiles = defaults.bool(forKey: "showHiddenFiles")
         let n = defaults.integer(forKey: "concurrentTransfers")
         concurrentTransfers = n == 0 ? 3 : n
+        useKeychain = defaults.object(forKey: "useKeychain") as? Bool ?? true
     }
 }

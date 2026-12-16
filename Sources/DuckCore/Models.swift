@@ -77,7 +77,7 @@ public enum SSHAuthentication: String, Codable, CaseIterable, Sendable {
 }
 
 /// A saved connection ("bookmark" in Cyberduck terms). Secrets are never stored here;
-/// they live in the Keychain keyed by the account id.
+/// passwords live in the Keychain (or only in memory) keyed by the account id.
 public struct Account: Codable, Identifiable, Hashable, Sendable {
     public var id: UUID
     public var name: String
@@ -91,6 +91,9 @@ public struct Account: Codable, Identifiable, Hashable, Sendable {
     /// The signed-in identity for cloud accounts (usually an e-mail address).
     public var cloudIdentity: String
     public var lastUsed: Date?
+    /// Save the login password in the Keychain ("Add to Keychain"). When off, the password is asked
+    /// for on connect and kept only until the app quits.
+    public var savePassword: Bool
 
     public init(id: UUID = UUID(),
                 name: String = "",
@@ -102,7 +105,8 @@ public struct Account: Codable, Identifiable, Hashable, Sendable {
                 privateKeyPath: String = "",
                 initialPath: String = "",
                 cloudIdentity: String = "",
-                lastUsed: Date? = nil) {
+                lastUsed: Date? = nil,
+                savePassword: Bool = true) {
         self.id = id
         self.name = name
         self.kind = kind
@@ -114,6 +118,60 @@ public struct Account: Codable, Identifiable, Hashable, Sendable {
         self.initialPath = initialPath
         self.cloudIdentity = cloudIdentity
         self.lastUsed = lastUsed
+        self.savePassword = savePassword
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, kind, host, port, username, sshAuthentication, privateKeyPath, initialPath,
+             cloudIdentity, lastUsed, savePassword
+    }
+
+    /// Accounts saved before `savePassword` existed load with the old behaviour (saved).
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        kind = try c.decode(ConnectionKind.self, forKey: .kind)
+        host = try c.decode(String.self, forKey: .host)
+        port = try c.decode(Int.self, forKey: .port)
+        username = try c.decode(String.self, forKey: .username)
+        sshAuthentication = try c.decode(SSHAuthentication.self, forKey: .sshAuthentication)
+        privateKeyPath = try c.decode(String.self, forKey: .privateKeyPath)
+        initialPath = try c.decode(String.self, forKey: .initialPath)
+        cloudIdentity = try c.decode(String.self, forKey: .cloudIdentity)
+        lastUsed = try c.decodeIfPresent(Date.self, forKey: .lastUsed)
+        savePassword = try c.decodeIfPresent(Bool.self, forKey: .savePassword) ?? true
+    }
+
+    /// The account logs in with a password that must be known before connecting
+    /// (anonymous FTP and private keys without a passphrase need none).
+    public var needsPasswordToConnect: Bool {
+        switch kind {
+        case .sftp: return sshAuthentication == .password
+        case .ftp, .ftpsExplicit, .ftpsImplicit: return !username.isEmpty
+        case .googleDrive, .dropbox, .oneDrive: return false
+        }
+    }
+
+    /// Whether asking for the password (or key passphrase) again can fix `error`.
+    public func shouldPromptForPassword(after error: Error) -> Bool {
+        switch error as? DuckError {
+        case .passphraseRequired?:
+            return kind == .sftp && sshAuthentication == .privateKey
+        case .authenticationFailed?:
+            switch kind {
+            case .sftp: return sshAuthentication == .password
+            case .ftp, .ftpsExplicit, .ftpsImplicit: return !username.isEmpty
+            case .googleDrive, .dropbox, .oneDrive: return false
+            }
+        default:
+            return false
+        }
+    }
+
+    /// Label for the secret: password, or the private key's passphrase.
+    public var secretLabel: String {
+        kind == .sftp && sshAuthentication == .privateKey ? "金鑰密語" : "密碼"
     }
 
     /// Name shown in the sidebar and the window tab.
@@ -171,6 +229,8 @@ public struct RemoteItem: Identifiable, Hashable, Sendable {
 public enum DuckError: LocalizedError, Equatable {
     case notConnected
     case authenticationFailed(String)
+    /// The private key could not be loaded without (the right) passphrase.
+    case passphraseRequired(String)
     case protocolError(String)
     case server(code: Int, message: String)
     case hostKeyRejected(String)
@@ -182,6 +242,7 @@ public enum DuckError: LocalizedError, Equatable {
         switch self {
         case .notConnected: return "尚未連線。"
         case .authenticationFailed(let m): return "登入失敗：\(m)"
+        case .passphraseRequired(let m): return "登入失敗：\(m)"
         case .protocolError(let m): return "通訊協定錯誤：\(m)"
         case .server(let code, let message): return "伺服器回應錯誤（\(code)）：\(message)"
         case .hostKeyRejected(let m): return "主機金鑰未被信任：\(m)"

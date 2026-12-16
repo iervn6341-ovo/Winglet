@@ -60,6 +60,80 @@ public final class KeychainStore: SecretStore, @unchecked Sendable {
     }
 }
 
+/// Login passwords handled the way Cyberduck does (`connection.login.keychain`, "Add to Keychain"):
+/// a password entered for the running session is used first, then the Keychain if it is enabled.
+/// Passwords written while the Keychain is disabled stay in memory until the app quits.
+/// Other secrets (OAuth tokens, OAuth client secrets) always use the Keychain.
+public final class CredentialStore: SecretStore, @unchecked Sendable {
+    private let keychain: SecretStore
+    private let lock = NSLock()
+    private var session: [String: Data] = [:]
+    private var keychainEnabled: Bool
+
+    public init(keychain: SecretStore, useKeychain: Bool = true) {
+        self.keychain = keychain
+        self.keychainEnabled = useKeychain
+    }
+
+    /// Whether login passwords are read from and saved to the Keychain.
+    public var useKeychain: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return keychainEnabled }
+        set { lock.lock(); keychainEnabled = newValue; lock.unlock() }
+    }
+
+    private static func isPassword(_ key: String) -> Bool { key.hasSuffix(".password") }
+
+    public func read(_ key: String) -> Data? {
+        guard Self.isPassword(key) else { return keychain.read(key) }
+        lock.lock()
+        let remembered = session[key]
+        let enabled = keychainEnabled
+        lock.unlock()
+        return remembered ?? (enabled ? keychain.read(key) : nil)
+    }
+
+    /// Saving a password goes to the Keychain when enabled, otherwise to the session.
+    /// Writing nil forgets the password everywhere.
+    public func write(_ key: String, _ data: Data?) {
+        guard Self.isPassword(key) else { keychain.write(key, data); return }
+        lock.lock()
+        session[key] = nil
+        let enabled = keychainEnabled
+        if data != nil && !enabled { session[key] = data }
+        lock.unlock()
+        if data == nil || enabled { keychain.write(key, data) }
+    }
+
+    /// Tries `password` for this session without touching the Keychain (used while logging in;
+    /// a saved copy stays until the login succeeds and the user's choice is applied).
+    public func useForSession(_ password: String, for account: UUID) {
+        lock.lock()
+        session["\(account.uuidString).password"] = Data(password.utf8)
+        lock.unlock()
+    }
+
+    /// Drops the password tried for this session (the Keychain is not touched).
+    public func forgetSession(for account: UUID) {
+        lock.lock()
+        session["\(account.uuidString).password"] = nil
+        lock.unlock()
+    }
+
+    /// Uses `password` until the app quits without saving it, and removes any saved copy.
+    public func rememberForSession(_ password: String?, for account: UUID) {
+        let key = "\(account.uuidString).password"
+        keychain.write(key, nil)
+        lock.lock()
+        session[key] = password.flatMap { $0.isEmpty ? nil : Data($0.utf8) }
+        lock.unlock()
+    }
+
+    /// Whether a password for `account` is saved in the Keychain (regardless of the session copy).
+    public func hasSavedPassword(for account: UUID) -> Bool {
+        useKeychain && keychain.read("\(account.uuidString).password") != nil
+    }
+}
+
 /// In-memory store used by tests.
 public final class MemorySecretStore: SecretStore, @unchecked Sendable {
     private var values: [String: Data] = [:]

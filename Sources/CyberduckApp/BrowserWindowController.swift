@@ -61,7 +61,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSToo
 
         let toolbar = NSToolbar(identifier: "BrowserToolbar")
         toolbar.delegate = self
-        toolbar.displayMode = .iconOnly
+        // Native "Icon and Text": each toolbar button shows its name underneath.
+        toolbar.displayMode = .iconAndLabel
         toolbar.allowsUserCustomization = false
         window.toolbar = toolbar
         window.toolbarStyle = .unified
@@ -115,6 +116,28 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSToo
         window?.tab.toolTip = model.account.map { "\($0.displayName)\n\($0.subtitle)" }
     }
 
+    /// Makes the window tall enough for a sheet of `sheetHeight` (plus room for the rows the
+    /// editor can add, such as the private key), growing downwards and staying on its screen.
+    /// Returns a closure that puts the window back if the user has not resized it meanwhile.
+    private func growToFit(sheetHeight: CGFloat) -> (() -> Void)? {
+        guard let window, let screen = window.screen ?? NSScreen.main else { return nil }
+        let needed = sheetHeight + 120
+        let current = window.contentLayoutRect.height
+        guard needed > current else { return nil }
+        let original = window.frame
+        var frame = original
+        let visible = screen.visibleFrame
+        let extra = min(needed - current, visible.height - frame.height)
+        guard extra > 0 else { return nil }
+        frame.size.height += extra
+        frame.origin.y = max(visible.minY, frame.origin.y - extra)
+        window.setFrame(frame, display: true, animate: true)
+        return { [weak window] in
+            guard let window, window.frame == frame else { return }
+            window.setFrame(original, display: true, animate: true)
+        }
+    }
+
     // MARK: Window delegate
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -153,18 +176,24 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSToo
     func editAccount(_ account: Account?) {
         guard let content = window?.contentViewController else { return }
         var host: NSViewController?
+        var restore: (() -> Void)?
         let editor = AccountEditorView(original: account, onFinish: { [weak self] saved in
             if let host { content.dismiss(host) }
+            restore?()
             if let saved, let self, self.model.account?.id == saved.id, self.model.state != .connected {
                 self.model.connect(saved)
             }
         }, openSettings: {
             if let host { content.dismiss(host) }
+            restore?()
             AppDelegate.shared?.showSettings(page: 1)
-        }, maxHeight: (window?.contentLayoutRect.height ?? 640) - 20)
+        })
         let controller = NSHostingController(rootView: editor)
         controller.title = account == nil ? "新增帳號" : "編輯帳號"
+        // The sheet is exactly as tall as its content; it follows the content as rows appear or go.
+        controller.sizingOptions = [.preferredContentSize]
         host = controller
+        restore = growToFit(sheetHeight: controller.view.fittingSize.height)
         content.presentAsSheet(controller)
     }
 
@@ -254,7 +283,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSToo
         DispatchQueue.main.async { [weak self] in
             guard let self, let item = self.activityItem else { return }
             let open = self.model.activity != nil
-            let symbol = open ? "sidebar.left" : "arrow.up.arrow.down"
+            let symbol = open ? "sidebar.right" : "arrow.up.arrow.down"
             if item.image?.accessibilityDescription != (open ? "關閉傳輸與紀錄" : "傳輸與紀錄") {
                 item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: open ? "關閉傳輸與紀錄" : "傳輸與紀錄")
             }
@@ -298,8 +327,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSToo
     // MARK: Toolbar
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .sidebarTrackingSeparator, .activity, .flexibleSpace,
-         .refresh, .newFolder, .upload, .download, .delete, .disconnect, .search]
+        [.toggleSidebar, .sidebarTrackingSeparator, .flexibleSpace,
+         .refresh, .newFolder, .upload, .download, .delete, .disconnect, .search, .activity]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -310,7 +339,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSToo
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
         switch id {
         case .activity:
-            // Opens the transfers / log panel that slides out from the leading edge of the content.
+            // Opens the transfers / log panel that slides out from the trailing edge of the content.
             let item = button(id, "傳輸與紀錄", "arrow.up.arrow.down", #selector(toggleActivity(_:)))
             activityItem = item
             return item

@@ -147,18 +147,55 @@ final class BrowserModel: ObservableObject {
         banner = nil
         onChange?()
         let services = AppServices.shared
+        let credentials = services.credentials
         let window = self.window
+        var account = account
+        // A password typed into the login prompt; applied (saved or kept for the session) once it works.
+        var typed: (secret: String, save: Bool)?
+        if account.needsPasswordToConnect && credentials.password(for: account.id) == nil {
+            guard let answer = await askForPassword(account, retry: nil) else { return }
+            typed = answer
+        }
         do {
-            let fs = try FileSystemFactory.make(
-                for: account, secrets: services.secrets, oauthConfig: services.oauthConfig,
-                hostKeys: services.hostKeys,
-                hostKeyPrompt: { host, port, fingerprint, previous in
-                    await Alerts.confirmHostKey(window: window, host: host, port: port,
-                                                fingerprint: fingerprint, previous: previous)
-                },
-                transcript: transcript)
-            try await fs.connect()
+            var fs: RemoteFileSystem
+            while true {
+                if let typed { credentials.useForSession(typed.secret, for: account.id) }
+                fs = try FileSystemFactory.make(
+                    for: account, secrets: services.secrets, oauthConfig: services.oauthConfig,
+                    hostKeys: services.hostKeys,
+                    hostKeyPrompt: { host, port, fingerprint, previous in
+                        await Alerts.confirmHostKey(window: window, host: host, port: port,
+                                                    fingerprint: fingerprint, previous: previous)
+                    },
+                    transcript: transcript)
+                do {
+                    try await fs.connect()
+                    break
+                } catch where !Task.isCancelled && account.shouldPromptForPassword(after: error) {
+                    // Wrong or missing password: ask again, like Cyberduck's login prompt.
+                    transcript.log(.info, "錯誤：\(error.localizedDescription)")
+                    await fs.disconnect()
+                    guard let answer = await askForPassword(account, retry: error.localizedDescription) else {
+                        // Forget the rejected attempt; a saved Keychain copy is left as it was.
+                        if typed != nil { credentials.forgetSession(for: account.id) }
+                        return
+                    }
+                    typed = answer
+                }
+            }
             if Task.isCancelled { await fs.disconnect(); return }
+            if let typed {
+                if typed.save {
+                    credentials.setPassword(typed.secret, for: account.id)
+                } else {
+                    credentials.rememberForSession(typed.secret, for: account.id)
+                }
+                if credentials.useKeychain && account.savePassword != typed.save {
+                    account.savePassword = typed.save
+                    services.accounts.upsert(account)
+                    self.account = account
+                }
+            }
             self.fs = fs
             if let cloud = fs as? CloudIdentityProviding, let identity = try? await cloud.identity(),
                identity != account.cloudIdentity {
@@ -178,6 +215,18 @@ final class BrowserModel: ObservableObject {
             state = .failed(error.localizedDescription)
             onChange?()
         }
+    }
+
+    /// Shows the login prompt. Cancelling leaves the tab idle (not failed).
+    private func askForPassword(_ account: Account, retry: String?) async -> (secret: String, save: Bool)? {
+        let answer = await Alerts.login(window: window, account: account, retry: retry,
+                                        keychainEnabled: AppServices.shared.credentials.useKeychain)
+        if answer == nil {
+            transcript.log(.info, "已取消登入。")
+            state = .idle
+            onChange?()
+        }
+        return answer
     }
 
     func disconnect() async {

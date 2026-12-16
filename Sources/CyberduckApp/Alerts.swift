@@ -1,4 +1,5 @@
 import AppKit
+import DuckCore
 
 /// Native sheets for confirmations and short text input.
 @MainActor
@@ -51,6 +52,35 @@ enum Alerts {
         button.hasDestructiveAction = destructive
         alert.addButton(withTitle: "取消")
         return await run(alert, window: window) == .alertFirstButtonReturn
+    }
+
+    /// Cyberduck's login prompt: the password (or key passphrase) plus "加入鑰匙圈".
+    /// Returns nil when cancelled.
+    static func login(window: NSWindow?, account: Account, retry: String?, keychainEnabled: Bool) async -> (secret: String, save: Bool)? {
+        let alert = NSAlert()
+        let label = account.secretLabel
+        let who = account.username.isEmpty ? account.host : "\(account.username)@\(account.host)"
+        alert.messageText = retry == nil ? "登入 \(account.displayName)" : "無法登入 \(account.displayName)"
+        var info = "請輸入 \(who) 的\(label)。"
+        if let retry { info = "\(retry)\n\n" + info }
+        if !keychainEnabled { info += "\n\n鑰匙圈已在「設定 › 一般」停用，\(label)只會保留到結束 App。" }
+        alert.informativeText = info
+        alert.addButton(withTitle: "登入")
+        alert.addButton(withTitle: "取消")
+        let field = NSSecureTextField(string: "")
+        field.placeholderString = label
+        field.frame = NSRect(x: 0, y: 0, width: 280, height: 24)
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        if keychainEnabled {
+            alert.showsSuppressionButton = true
+            alert.suppressionButton?.title = "加入鑰匙圈"
+            alert.suppressionButton?.state = account.savePassword ? .on : .off
+        }
+        let response = await run(alert, window: window)
+        guard response == .alertFirstButtonReturn else { return nil }
+        let save = keychainEnabled && alert.suppressionButton?.state == .on
+        return (field.stringValue, save)
     }
 
     static func prompt(window: NSWindow?, title: String, message: String, initial: String, action: String) async -> String? {

@@ -99,6 +99,13 @@ struct GeneralSettingsView: View {
                     Divider()
                     SettingsToggleRow(title: "顯示隱藏檔案", detail: nil, isOn: $preferences.showHiddenFiles)
                 }
+                GlassModuleView(title: "密碼", symbol: "key") {
+                    SettingsToggleRow(title: "使用鑰匙圈儲存密碼",
+                                      detail: preferences.useKeychain
+                                        ? "連線時從「鑰匙圈」讀取已儲存的密碼；登入時可選擇是否加入鑰匙圈。"
+                                        : "不讀取也不儲存密碼，連線時詢問，只保留到結束 App。雲端硬碟的登入權杖仍存在鑰匙圈。",
+                                      isOn: $preferences.useKeychain)
+                }
                 GlassModuleView(title: "傳輸", symbol: "arrow.up.arrow.down") {
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {

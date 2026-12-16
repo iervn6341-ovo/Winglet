@@ -1,7 +1,7 @@
 import SwiftUI
 import DuckCore
 
-/// Transfers and protocol log in one floating glass panel that slides out from the leading edge
+/// Transfers and protocol log in one floating glass panel that slides out from the trailing edge
 /// of the browser (Control Center module look). It opens from a toolbar button, which lives in
 /// AppKit's toolbar, so it slides in rather than morphing out of the button.
 /// Page switching uses the native `role = .tabs` segmented control; dense content sits on a

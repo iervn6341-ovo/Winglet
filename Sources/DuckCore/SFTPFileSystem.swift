@@ -90,7 +90,10 @@ public final class SFTPFileSystem: RemoteFileSystem {
             if let key = try? Insecure.RSA.PrivateKey(sshRsa: text, decryptionKey: passphrase) {
                 return .rsa(username: account.username, privateKey: key)
             }
-            throw DuckError.authenticationFailed("不支援的私密金鑰格式（支援 OpenSSH 格式的 Ed25519 與 RSA）。")
+            // A key protected by a passphrase fails to load without the right one; asking again can help.
+            throw DuckError.passphraseRequired(passphrase == nil
+                ? "無法載入私密金鑰；如果金鑰有密語保護，請輸入金鑰密語（支援 OpenSSH 格式的 Ed25519 與 RSA）。"
+                : "金鑰密語不正確，或私密金鑰格式不受支援（支援 OpenSSH 格式的 Ed25519 與 RSA）。")
         }
     }
 
@@ -106,8 +109,12 @@ public final class SFTPFileSystem: RemoteFileSystem {
                                                  reconnect: .never)
         } catch let error as DuckError {
             throw error
+        } catch SSHClientError.allAuthenticationOptionsFailed {
+            throw DuckError.authenticationFailed(account.sshAuthentication == .password
+                ? "使用者名稱或密碼不正確。" : "伺服器不接受這把私密金鑰。")
         } catch {
-            throw DuckError.authenticationFailed(String(describing: error))
+            // Network and protocol failures are not login failures: no password prompt for these.
+            throw DuckError.protocolError(String(describing: error))
         }
         self.client = client
         let sftp = try await client.openSFTP()

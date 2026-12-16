@@ -196,11 +196,12 @@ struct FileTableView: NSViewRepresentable {
         }
 
         private func makeCell(_ id: NSUserInterfaceItemIdentifier, column: Column) -> NSTableCellView {
-            let cell = NSTableCellView()
+            // Frame-based cells: column widths change on every frame of a sidebar or window resize,
+            // and laying out Auto Layout constraints in every visible cell made those frames miss.
+            let cell = FileCellView()
             cell.identifier = id
             let text = NSTextField(labelWithString: "")
             text.lineBreakMode = column == .name ? .byTruncatingMiddle : .byTruncatingTail
-            text.translatesAutoresizingMaskIntoConstraints = false
             switch column {
             case .name:
                 text.font = .systemFont(ofSize: NSFont.systemFontSize)
@@ -216,26 +217,11 @@ struct FileTableView: NSViewRepresentable {
             }
             cell.addSubview(text)
             cell.textField = text
-            var constraints = [
-                text.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-                text.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -2),
-            ]
             if column == .name {
                 let image = NSImageView()
-                image.translatesAutoresizingMaskIntoConstraints = false
                 cell.addSubview(image)
                 cell.imageView = image
-                constraints += [
-                    image.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2),
-                    image.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-                    image.widthAnchor.constraint(equalToConstant: 16),
-                    image.heightAnchor.constraint(equalToConstant: 16),
-                    text.leadingAnchor.constraint(equalTo: image.trailingAnchor, constant: 6),
-                ]
-            } else {
-                constraints.append(text.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2))
             }
-            NSLayoutConstraint.activate(constraints)
             return cell
         }
 
@@ -408,3 +394,20 @@ private final class ErrorBox: @unchecked Sendable {
     var error: Error?
 }
 
+/// A table cell laid out with frames: icon (name column only) and one line of text,
+/// vertically centred. Cheaper than constraints when column widths animate.
+final class FileCellView: NSTableCellView {
+    override func layout() {
+        super.layout()
+        let b = bounds
+        var x: CGFloat = 2
+        if let image = imageView {
+            image.frame = NSRect(x: x, y: ((b.height - 16) / 2).rounded(), width: 16, height: 16)
+            x = image.frame.maxX + 6
+        }
+        if let text = textField {
+            let h = ceil(text.intrinsicContentSize.height)
+            text.frame = NSRect(x: x, y: ((b.height - h) / 2).rounded(), width: max(0, b.width - x - 2), height: h)
+        }
+    }
+}

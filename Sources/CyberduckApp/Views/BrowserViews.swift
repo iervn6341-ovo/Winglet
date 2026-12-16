@@ -23,7 +23,7 @@ enum Format {
 }
 
 /// Root of the content area: the file browser, with the transfers / log panel sliding out
-/// from the leading edge on top of it.
+/// from the trailing edge on top of it.
 struct BrowserRootView: View {
     @ObservedObject var model: BrowserModel
     let commands: CommandsProxy
@@ -38,11 +38,11 @@ struct BrowserRootView: View {
             }
             FilesPage(model: model, commands: commands)
         }
-        .overlay(alignment: .leading) {
+        .overlay(alignment: .trailing) {
             if model.activity != nil {
                 ActivityPanel(model: model, commands: commands)
                     .transition(reduceMotion ? .opacity
-                                             : .move(edge: .leading).combined(with: .opacity))
+                                             : .move(edge: .trailing).combined(with: .opacity))
             }
         }
         .animation(.easeOut(duration: 0.15), value: model.banner)

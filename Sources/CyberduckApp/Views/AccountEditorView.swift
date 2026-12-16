@@ -7,8 +7,6 @@ struct AccountEditorView: View {
     let onFinish: (_ saved: Account?) -> Void
     let openSettings: () -> Void
     /// Tallest the sheet may be; the modules scroll beyond it.
-    let maxHeight: CGFloat
-    @State private var modulesHeight: CGFloat = 0
 
     @State private var draft: Account
     @State private var secret: String
@@ -18,14 +16,13 @@ struct AccountEditorView: View {
     @State private var signedInNow = false
     @State private var confirmDiscard = false
 
-    init(original: Account?, onFinish: @escaping (Account?) -> Void, openSettings: @escaping () -> Void,
-         maxHeight: CGFloat = 640) {
+    init(original: Account?, onFinish: @escaping (Account?) -> Void, openSettings: @escaping () -> Void) {
         self.original = original
-        self.maxHeight = maxHeight
         self.onFinish = onFinish
         self.openSettings = openSettings
         let account = original ?? Account()
         _draft = State(initialValue: account)
+        // Shows the saved (or this session's) password; never read from the Keychain when it is disabled.
         let stored = original.flatMap { AppServices.shared.secrets.password(for: $0.id) } ?? ""
         _secret = State(initialValue: stored)
         _initialSecret = State(initialValue: stored)
@@ -63,7 +60,7 @@ struct AccountEditorView: View {
                 .font(Typo.pageTitle)
                 .padding([.horizontal, .top], 20)
                 .padding(.bottom, 14)
-            ScrollView {
+            // No scroll view: the sheet is as tall as its content (the window grows to fit if needed).
             GlassGroup(spacing: 12) {
                 VStack(spacing: 12) {
                     GlassModuleView(title: "帳號", symbol: "person.crop.circle") {
@@ -87,10 +84,6 @@ struct AccountEditorView: View {
             .padding(.horizontal, 20)
             // Room for the type dropdown, which opens over the modules below it.
             .padding(.bottom, 4)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { modulesHeight = $0 }
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(height: min(max(modulesHeight, 120), maxHeight - 150))
 
             if let message = draft.kind.isCloud ? nil : draft.validationMessage, isDirty {
                 Label(message, systemImage: "info.circle")
@@ -147,9 +140,42 @@ struct AccountEditorView: View {
                     }
                 }
             }
-            ModuleRow(label: draft.kind == .sftp && draft.sshAuthentication == .privateKey ? "金鑰密語" : "密碼") {
-                StableTextField(placeholder: "儲存在「鑰匙圈」中", text: $secret, secure: true)
+            if draft.needsPasswordToConnect || draft.kind == .sftp {
+                ModuleRow(label: draft.secretLabel) {
+                    StableTextField(placeholder: secretPlaceholder, text: $secret, secure: true)
+                }
+                keychainRow
             }
+        }
+    }
+
+    private var keychainEnabled: Bool { AppServices.shared.preferences.useKeychain }
+
+    private var secretPlaceholder: String {
+        if keychainEnabled && draft.savePassword { return "儲存在「鑰匙圈」中" }
+        return draft.kind == .sftp && draft.sshAuthentication == .privateKey
+            ? "選填，連線時需要再詢問" : "選填，留空則連線時詢問"
+    }
+
+    /// "Add to Keychain", as in Cyberduck's login prompt. Off: kept only until the app quits.
+    private var keychainRow: some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("加入鑰匙圈").font(Typo.body)
+                Text(keychainEnabled
+                     ? (draft.savePassword ? "下次連線自動填入。" : "不儲存；只用到結束 App，之後連線時再詢問。")
+                     : "已在「設定 › 一般」停用鑰匙圈，\(draft.secretLabel)只保留到結束 App。")
+                    .font(Typo.meta)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 12)
+            Toggle("加入鑰匙圈", isOn: Binding(get: { keychainEnabled && draft.savePassword },
+                                              set: { draft.savePassword = $0 }))
+                .toggleStyle(.switch)
+                .labelsHidden()
+                .controlSize(.regular)
+                .disabled(!keychainEnabled)
         }
     }
 
@@ -254,7 +280,15 @@ struct AccountEditorView: View {
         var account = draft
         account.host = account.host.trimmingCharacters(in: .whitespacesAndNewlines)
         account.username = account.username.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !account.kind.isCloud { AppServices.shared.secrets.setPassword(secret, for: account.id) }
+        if !account.kind.isCloud {
+            let credentials = AppServices.shared.credentials
+            if keychainEnabled && account.savePassword {
+                credentials.setPassword(secret, for: account.id)
+            } else {
+                // Not saved: drop any Keychain copy and use what was typed until the app quits.
+                credentials.rememberForSession(secret, for: account.id)
+            }
+        }
         AppServices.shared.accounts.upsert(account)
         onFinish(account)
     }
