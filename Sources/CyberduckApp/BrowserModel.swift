@@ -152,14 +152,16 @@ final class BrowserModel: ObservableObject {
         var account = account
         // A password typed into the login prompt; applied (saved or kept for the session) once it works.
         var typed: (secret: String, save: Bool)?
-        if account.needsPasswordToConnect && credentials.password(for: account.id) == nil {
+        // The login password, or the private key's passphrase; each is stored on its own.
+        let kind = account.secretKind
+        if account.needsPasswordToConnect && credentials.secret(kind, for: account.id) == nil {
             guard let answer = await askForPassword(account, retry: nil) else { return }
             typed = answer
         }
         do {
             var fs: RemoteFileSystem
             while true {
-                if let typed { credentials.useForSession(typed.secret, for: account.id) }
+                if let typed { credentials.useForSession(typed.secret, kind, for: account.id) }
                 fs = try FileSystemFactory.make(
                     for: account, secrets: services.secrets, oauthConfig: services.oauthConfig,
                     hostKeys: services.hostKeys,
@@ -177,7 +179,7 @@ final class BrowserModel: ObservableObject {
                     await fs.disconnect()
                     guard let answer = await askForPassword(account, retry: error.localizedDescription) else {
                         // Forget the rejected attempt; a saved Keychain copy is left as it was.
-                        if typed != nil { credentials.forgetSession(for: account.id) }
+                        if typed != nil { credentials.forgetSession(kind, for: account.id) }
                         return
                     }
                     typed = answer
@@ -186,9 +188,9 @@ final class BrowserModel: ObservableObject {
             if Task.isCancelled { await fs.disconnect(); return }
             if let typed {
                 if typed.save {
-                    credentials.setPassword(typed.secret, for: account.id)
+                    credentials.setSecret(typed.secret, kind, for: account.id)
                 } else {
-                    credentials.rememberForSession(typed.secret, for: account.id)
+                    credentials.rememberForSession(typed.secret, kind, for: account.id)
                 }
                 if credentials.useKeychain && account.savePassword != typed.save {
                     account.savePassword = typed.save

@@ -69,4 +69,41 @@ final class CredentialStoreTests: XCTestCase {
         XCTAssertFalse(key.shouldPromptForPassword(after: DuckError.authenticationFailed("rejected")))
         XCTAssertFalse(Account(kind: .dropbox).shouldPromptForPassword(after: DuckError.authenticationFailed("x")))
     }
+
+    func testPasswordAndPassphraseAreSeparate() {
+        let keychain = MemorySecretStore()
+        let store = CredentialStore(keychain: keychain, useKeychain: true)
+        store.setSecret("login", .password, for: id)
+        XCTAssertNil(store.secret(.passphrase, for: id), "the login password is not the key passphrase")
+        store.setSecret("unlock", .passphrase, for: id)
+        XCTAssertEqual(store.password(for: id), "login")
+        XCTAssertEqual(store.secret(.passphrase, for: id), "unlock")
+        XCTAssertEqual(keychain.read("\(id.uuidString).passphrase"), Data("unlock".utf8))
+
+        store.useForSession("attempt", .passphrase, for: id)
+        XCTAssertEqual(store.secret(.passphrase, for: id), "attempt")
+        XCTAssertEqual(store.password(for: id), "login", "a passphrase attempt leaves the password alone")
+        store.rememberForSession("typed", .passphrase, for: id)
+        XCTAssertNil(keychain.read("\(id.uuidString).passphrase"))
+        XCTAssertEqual(keychain.read("\(id.uuidString).password"), Data("login".utf8))
+
+        store.setSecret("unlock", .passphrase, for: id)
+        store.removeAll(for: id)
+        XCTAssertNil(keychain.read("\(id.uuidString).password"))
+        XCTAssertNil(keychain.read("\(id.uuidString).passphrase"))
+    }
+
+    func testPassphraseFollowsKeychainSetting() {
+        let keychain = MemorySecretStore()
+        let store = CredentialStore(keychain: keychain, useKeychain: false)
+        store.setSecret("unlock", .passphrase, for: id)
+        XCTAssertNil(keychain.read("\(id.uuidString).passphrase"), "not saved while the Keychain is off")
+        XCTAssertEqual(store.secret(.passphrase, for: id), "unlock")
+    }
+
+    func testSecretKindFollowsAuthentication() {
+        XCTAssertEqual(Account(kind: .sftp, sshAuthentication: .password).secretKind, .password)
+        XCTAssertEqual(Account(kind: .sftp, sshAuthentication: .privateKey).secretKind, .passphrase)
+        XCTAssertEqual(Account(kind: .ftp, sshAuthentication: .privateKey).secretKind, .password)
+    }
 }

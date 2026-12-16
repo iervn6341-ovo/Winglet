@@ -74,15 +74,16 @@ public final class SFTPFileSystem: RemoteFileSystem {
     }
 
     private func authenticationMethod() throws -> SSHAuthenticationMethod {
-        let secret = secrets.password(for: account.id) ?? ""
         switch account.sshAuthentication {
         case .password:
-            return .passwordBased(username: account.username, password: secret)
+            return .passwordBased(username: account.username, password: secrets.password(for: account.id) ?? "")
         case .privateKey:
             let path = (account.privateKeyPath as NSString).expandingTildeInPath
             guard let text = try? String(contentsOfFile: path, encoding: .utf8) else {
                 throw DuckError.authenticationFailed("無法讀取私密金鑰 \(path)")
             }
+            // The key's own passphrase, stored apart from the login password.
+            let secret = secrets.secret(.passphrase, for: account.id) ?? ""
             let passphrase = secret.isEmpty ? nil : Data(secret.utf8)
             if let key = try? Curve25519.Signing.PrivateKey(sshEd25519: text, decryptionKey: passphrase) {
                 return .ed25519(username: account.username, privateKey: key)

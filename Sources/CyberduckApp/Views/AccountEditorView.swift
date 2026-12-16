@@ -9,8 +9,12 @@ struct AccountEditorView: View {
     /// Tallest the sheet may be; the modules scroll beyond it.
 
     @State private var draft: Account
-    @State private var secret: String
-    @State private var initialSecret: String
+    /// The server login password and the private key passphrase are separate secrets, each
+    /// stored on its own; switching the authentication method only switches which one is shown.
+    @State private var password: String
+    @State private var passphrase: String
+    @State private var initialPassword: String
+    @State private var initialPassphrase: String
     @State private var signingIn = false
     @State private var signInError: String?
     @State private var signedInNow = false
@@ -22,14 +26,18 @@ struct AccountEditorView: View {
         self.openSettings = openSettings
         let account = original ?? Account()
         _draft = State(initialValue: account)
-        // Shows the saved (or this session's) password; never read from the Keychain when it is disabled.
-        let stored = original.flatMap { AppServices.shared.secrets.password(for: $0.id) } ?? ""
-        _secret = State(initialValue: stored)
-        _initialSecret = State(initialValue: stored)
+        // Shows the saved (or this session's) secrets; never read from the Keychain when it is disabled.
+        let secrets = AppServices.shared.secrets
+        let storedPassword = original.flatMap { secrets.secret(.password, for: $0.id) } ?? ""
+        let storedPassphrase = original.flatMap { $0.kind == .sftp ? secrets.secret(.passphrase, for: $0.id) : nil } ?? ""
+        _password = State(initialValue: storedPassword)
+        _initialPassword = State(initialValue: storedPassword)
+        _passphrase = State(initialValue: storedPassphrase)
+        _initialPassphrase = State(initialValue: storedPassphrase)
     }
 
     private var isDirty: Bool {
-        signedInNow || secret != initialSecret || draft != (original ?? Account(id: draft.id))
+        signedInNow || password != initialPassword || passphrase != initialPassphrase || draft != (original ?? Account(id: draft.id))
     }
 
     private var oauthConfigured: Bool {
@@ -142,7 +150,9 @@ struct AccountEditorView: View {
             }
             if draft.needsPasswordToConnect || draft.kind == .sftp {
                 ModuleRow(label: draft.secretLabel) {
-                    StableTextField(placeholder: secretPlaceholder, text: $secret, secure: true)
+                    StableTextField(placeholder: secretPlaceholder,
+                                    text: draft.secretKind == .passphrase ? $passphrase : $password, secure: true)
+                        .id(draft.secretKind)
                 }
                 keychainRow
             }
@@ -282,11 +292,15 @@ struct AccountEditorView: View {
         account.username = account.username.trimmingCharacters(in: .whitespacesAndNewlines)
         if !account.kind.isCloud {
             let credentials = AppServices.shared.credentials
-            if keychainEnabled && account.savePassword {
-                credentials.setPassword(secret, for: account.id)
-            } else {
-                // Not saved: drop any Keychain copy and use what was typed until the app quits.
-                credentials.rememberForSession(secret, for: account.id)
+            var secrets: [(SecretKind, String)] = [(.password, password)]
+            if account.kind == .sftp { secrets.append((.passphrase, passphrase)) }
+            for (kind, value) in secrets {
+                if keychainEnabled && account.savePassword {
+                    credentials.setSecret(value, kind, for: account.id)
+                } else {
+                    // Not saved: drop any Keychain copy and use what was typed until the app quits.
+                    credentials.rememberForSession(value, kind, for: account.id)
+                }
             }
         }
         AppServices.shared.accounts.upsert(account)

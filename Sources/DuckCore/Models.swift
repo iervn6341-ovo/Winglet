@@ -169,9 +169,14 @@ public struct Account: Codable, Identifiable, Hashable, Sendable {
         }
     }
 
+    /// The secret this account logs in with: the server password, or the private key's passphrase.
+    public var secretKind: SecretKind {
+        kind == .sftp && sshAuthentication == .privateKey ? .passphrase : .password
+    }
+
     /// Label for the secret: password, or the private key's passphrase.
     public var secretLabel: String {
-        kind == .sftp && sshAuthentication == .privateKey ? "金鑰密語" : "密碼"
+        secretKind == .passphrase ? "金鑰密語" : "密碼"
     }
 
     /// Name shown in the sidebar and the window tab.

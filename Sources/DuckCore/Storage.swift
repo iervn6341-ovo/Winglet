@@ -7,17 +7,34 @@ public protocol SecretStore: AnyObject, Sendable {
     func write(_ key: String, _ data: Data?)
 }
 
+/// What a login secret unlocks. Kept apart, as Cyberduck does: the server's login password,
+/// and the passphrase that decrypts a private key file on this Mac (never sent to the server).
+public enum SecretKind: String, Sendable, CaseIterable {
+    case password
+    case passphrase
+
+    func key(for account: UUID) -> String { "\(account.uuidString).\(rawValue)" }
+
+    static func isLoginSecret(_ key: String) -> Bool {
+        allCases.contains { key.hasSuffix(".\($0.rawValue)") }
+    }
+}
+
 extension SecretStore {
-    public func password(for account: UUID) -> String? {
-        read("\(account.uuidString).password").flatMap { String(data: $0, encoding: .utf8) }
+    public func secret(_ kind: SecretKind, for account: UUID) -> String? {
+        read(kind.key(for: account)).flatMap { String(data: $0, encoding: .utf8) }
     }
 
-    public func setPassword(_ password: String?, for account: UUID) {
-        write("\(account.uuidString).password", password.flatMap { $0.isEmpty ? nil : Data($0.utf8) })
+    public func setSecret(_ secret: String?, _ kind: SecretKind, for account: UUID) {
+        write(kind.key(for: account), secret.flatMap { $0.isEmpty ? nil : Data($0.utf8) })
     }
+
+    public func password(for account: UUID) -> String? { secret(.password, for: account) }
+
+    public func setPassword(_ password: String?, for account: UUID) { setSecret(password, .password, for: account) }
 
     public func removeAll(for account: UUID) {
-        write("\(account.uuidString).password", nil)
+        for kind in SecretKind.allCases { write(kind.key(for: account), nil) }
         write("\(account.uuidString).oauth", nil)
     }
 }
@@ -60,7 +77,7 @@ public final class KeychainStore: SecretStore, @unchecked Sendable {
     }
 }
 
-/// Login passwords handled the way Cyberduck does (`connection.login.keychain`, "Add to Keychain"):
+/// Login secrets (passwords and key passphrases) handled the way Cyberduck does (`connection.login.keychain`, "Add to Keychain"):
 /// a password entered for the running session is used first, then the Keychain if it is enabled.
 /// Passwords written while the Keychain is disabled stay in memory until the app quits.
 /// Other secrets (OAuth tokens, OAuth client secrets) always use the Keychain.
@@ -81,7 +98,7 @@ public final class CredentialStore: SecretStore, @unchecked Sendable {
         set { lock.lock(); keychainEnabled = newValue; lock.unlock() }
     }
 
-    private static func isPassword(_ key: String) -> Bool { key.hasSuffix(".password") }
+    private static func isPassword(_ key: String) -> Bool { SecretKind.isLoginSecret(key) }
 
     public func read(_ key: String) -> Data? {
         guard Self.isPassword(key) else { return keychain.read(key) }
@@ -106,22 +123,22 @@ public final class CredentialStore: SecretStore, @unchecked Sendable {
 
     /// Tries `password` for this session without touching the Keychain (used while logging in;
     /// a saved copy stays until the login succeeds and the user's choice is applied).
-    public func useForSession(_ password: String, for account: UUID) {
+    public func useForSession(_ password: String, _ kind: SecretKind = .password, for account: UUID) {
         lock.lock()
-        session["\(account.uuidString).password"] = Data(password.utf8)
+        session[kind.key(for: account)] = Data(password.utf8)
         lock.unlock()
     }
 
     /// Drops the password tried for this session (the Keychain is not touched).
-    public func forgetSession(for account: UUID) {
+    public func forgetSession(_ kind: SecretKind = .password, for account: UUID) {
         lock.lock()
-        session["\(account.uuidString).password"] = nil
+        session[kind.key(for: account)] = nil
         lock.unlock()
     }
 
     /// Uses `password` until the app quits without saving it, and removes any saved copy.
-    public func rememberForSession(_ password: String?, for account: UUID) {
-        let key = "\(account.uuidString).password"
+    public func rememberForSession(_ password: String?, _ kind: SecretKind = .password, for account: UUID) {
+        let key = kind.key(for: account)
         keychain.write(key, nil)
         lock.lock()
         session[key] = password.flatMap { $0.isEmpty ? nil : Data($0.utf8) }
@@ -129,8 +146,8 @@ public final class CredentialStore: SecretStore, @unchecked Sendable {
     }
 
     /// Whether a password for `account` is saved in the Keychain (regardless of the session copy).
-    public func hasSavedPassword(for account: UUID) -> Bool {
-        useKeychain && keychain.read("\(account.uuidString).password") != nil
+    public func hasSavedPassword(_ kind: SecretKind = .password, for account: UUID) -> Bool {
+        useKeychain && keychain.read(kind.key(for: account)) != nil
     }
 }
 
