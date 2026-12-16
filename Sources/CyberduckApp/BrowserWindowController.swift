@@ -1,0 +1,336 @@
+import AppKit
+import Combine
+import SwiftUI
+import DuckCore
+
+extension NSToolbarItem.Identifier {
+    static let pages = NSToolbarItem.Identifier("pages")
+    static let refresh = NSToolbarItem.Identifier("refresh")
+    static let newFolder = NSToolbarItem.Identifier("newFolder")
+    static let upload = NSToolbarItem.Identifier("upload")
+    static let download = NSToolbarItem.Identifier("download")
+    static let delete = NSToolbarItem.Identifier("delete")
+    static let disconnect = NSToolbarItem.Identifier("disconnect")
+    static let search = NSToolbarItem.Identifier("search")
+}
+
+/// One window = one browser tab = one connection. Windows join a native macOS tab group,
+/// so ⌘T, the tab bar's + button and "Merge All Windows" all work as in Finder or Safari.
+@MainActor
+final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSSearchFieldDelegate, NSToolbarItemValidation, NSMenuItemValidation, BrowserCommands {
+    static let tabbingIdentifier = "CyberduckSwift.browser"
+    private(set) static var all: [BrowserWindowController] = []
+
+    let model = BrowserModel()
+    private let commands = CommandsProxy()
+    private var pagesGroup: NSToolbarItemGroup?
+    private var cancellables = Set<AnyCancellable>()
+    private var closingConfirmed = false
+
+    init() {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 640),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        window.tabbingMode = .preferred
+        window.tabbingIdentifier = Self.tabbingIdentifier
+        window.titleVisibility = .visible
+        window.minSize = NSSize(width: 760, height: 420)
+        super.init(window: window)
+        window.delegate = self
+        commands.target = self
+        model.window = window
+
+        let split = NSSplitViewController()
+        let sidebarHost = NSHostingController(
+            rootView: SidebarView(accounts: AppServices.shared.accounts, model: model, commands: commands))
+        let contentHost = NSHostingController(rootView: BrowserRootView(model: model, commands: commands))
+        // Keep SwiftUI from resizing the window to its ideal size; the window frame is ours.
+        sidebarHost.sizingOptions = []
+        contentHost.sizingOptions = []
+        let sidebar = NSSplitViewItem(sidebarWithViewController: sidebarHost)
+        sidebar.minimumThickness = 220
+        sidebar.maximumThickness = 360
+        sidebar.canCollapse = true
+        let content = NSSplitViewItem(viewController: contentHost)
+        content.titlebarSeparatorStyle = .automatic
+        split.addSplitViewItem(sidebar)
+        split.addSplitViewItem(content)
+        window.contentViewController = split
+        window.setContentSize(NSSize(width: 1040, height: 640))
+        window.setFrameAutosaveName("BrowserWindow")
+
+        let toolbar = NSToolbar(identifier: "BrowserToolbar")
+        toolbar.delegate = self
+        toolbar.displayMode = .iconOnly
+        toolbar.allowsUserCustomization = false
+        window.toolbar = toolbar
+        window.toolbarStyle = .unified
+
+        model.onChange = { [weak self] in self?.updateTitle() }
+        model.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] in
+                self?.syncPageSelection()
+                self?.window?.toolbar?.validateVisibleItems()
+            }
+            .store(in: &cancellables)
+        updateTitle()
+        Self.all.append(self)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    // MARK: Tabs
+
+    /// Opens a new browser window as a tab of `sibling` (or as a new window).
+    @discardableResult
+    static func open(account: Account? = nil, besides sibling: NSWindow? = nil) -> BrowserWindowController {
+        let controller = BrowserWindowController()
+        if let sibling, let window = controller.window {
+            sibling.addTabbedWindow(window, ordered: .above)
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            controller.showWindow(nil)
+            controller.window?.center()
+        }
+        if let account { controller.model.connect(account) }
+        return controller
+    }
+
+    /// Target of the tab bar's "+" button and of File › New Tab.
+    override func newWindowForTab(_ sender: Any?) {
+        Self.open(besides: window)
+    }
+
+    private func updateTitle() {
+        window?.title = model.title
+        window?.subtitle = model.subtitle
+        window?.tab.title = model.title
+        window?.tab.toolTip = model.account.map { "\($0.displayName)\n\($0.subtitle)" }
+    }
+
+    // MARK: Window delegate
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if closingConfirmed || model.transfers.activeCount == 0 { return true }
+        Task {
+            let ok = await Alerts.confirm(window: window, title: "要關閉這個分頁嗎？",
+                                          message: "還有 \(model.transfers.activeCount) 個傳輸正在進行，關閉後會被取消。",
+                                          action: "關閉分頁", destructive: true)
+            if ok {
+                closingConfirmed = true
+                window?.performClose(nil)
+            }
+        }
+        return false
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        let model = self.model
+        Task { await model.disconnect() }
+        Self.all.removeAll { $0 === self }
+    }
+
+    // MARK: BrowserCommands
+
+    func connect(_ account: Account, newTab: Bool) {
+        // Reuse this tab when it is idle; otherwise keep the existing connection and open a new tab.
+        if !newTab || model.state == .idle || model.account == nil {
+            model.connect(account)
+        } else if model.account?.id == account.id && model.state == .connected {
+            model.refresh()
+        } else {
+            Self.open(account: account, besides: window)
+        }
+    }
+
+    func editAccount(_ account: Account?) {
+        guard let content = window?.contentViewController else { return }
+        var host: NSViewController?
+        let editor = AccountEditorView(original: account, onFinish: { [weak self] saved in
+            if let host { content.dismiss(host) }
+            if let saved, let self, self.model.account?.id == saved.id, self.model.state != .connected {
+                self.model.connect(saved)
+            }
+        }, openSettings: {
+            if let host { content.dismiss(host) }
+            AppDelegate.shared?.showSettings(page: 1)
+        })
+        let controller = NSHostingController(rootView: editor)
+        controller.title = account == nil ? "新增帳號" : "編輯帳號"
+        host = controller
+        content.presentAsSheet(controller)
+    }
+
+    func deleteAccount(_ account: Account) {
+        Task {
+            let ok = await Alerts.confirm(window: window, title: "要刪除帳號「\(account.displayName)」嗎？",
+                                          message: "帳號設定與儲存在鑰匙圈中的密碼或登入權杖會一併移除，伺服器上的檔案不受影響。",
+                                          action: "刪除帳號", destructive: true)
+            if ok { AppServices.shared.accounts.remove(account) }
+        }
+    }
+
+    func newFolder() {
+        Task {
+            if let name = await Alerts.prompt(window: window, title: "新增資料夾", message: "輸入資料夾名稱：",
+                                              initial: "未命名資料夾", action: "建立") {
+                model.createFolder(named: name)
+            }
+        }
+    }
+
+    func rename(_ item: RemoteItem) {
+        Task {
+            if let name = await Alerts.prompt(window: window, title: "重新命名", message: "「\(item.name)」的新名稱：",
+                                              initial: item.name, action: "重新命名") {
+                model.rename(item, to: name)
+            }
+        }
+    }
+
+    func delete(_ items: [RemoteItem]) {
+        guard !items.isEmpty else { return }
+        Task {
+            if await Alerts.confirmDelete(window: window, names: items.map(\.name), permanent: model.deleteIsPermanent) {
+                model.delete(items)
+            }
+        }
+    }
+
+    func chooseUpload() {
+        guard let window, model.isConnected else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.prompt = "上傳"
+        panel.beginSheetModal(for: window) { [weak self] response in
+            if response == .OK { self?.model.upload(panel.urls) }
+        }
+    }
+
+    func revealDownloads() {
+        NSWorkspace.shared.open(AppServices.shared.preferences.downloadFolder)
+    }
+
+    func openSettings(page: Int) {
+        AppDelegate.shared?.showSettings(page: page)
+    }
+
+    // MARK: Menu / toolbar actions
+
+    @objc func refresh(_ sender: Any?) { model.refresh() }
+    @objc func newFolder(_ sender: Any?) { newFolder() }
+    @objc func upload(_ sender: Any?) { chooseUpload() }
+    @objc func download(_ sender: Any?) { model.download(model.selectedItems) }
+    @objc func deleteSelection(_ sender: Any?) { delete(model.selectedItems) }
+    @objc func renameSelection(_ sender: Any?) { if let item = model.selectedItems.first { rename(item) } }
+    @objc func goUp(_ sender: Any?) { model.goUp() }
+    @objc func disconnect(_ sender: Any?) { Task { await model.disconnect() } }
+    @objc func newAccount(_ sender: Any?) { editAccount(nil) }
+
+    @objc func selectPage(_ sender: Any?) {
+        let index: Int
+        if let group = sender as? NSToolbarItemGroup {
+            index = group.selectedIndex
+        } else if let item = sender as? NSMenuItem {
+            index = item.tag
+        } else {
+            return
+        }
+        if let page = BrowserPage(rawValue: index) { model.page = page }
+    }
+
+    private func syncPageSelection() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let group = self.pagesGroup, group.selectedIndex != self.model.page.rawValue else { return }
+            group.selectedIndex = self.model.page.rawValue
+        }
+    }
+
+    private func isEnabled(_ action: Selector?) -> Bool {
+        switch action {
+        case #selector(refresh(_:)), #selector(newFolder(_:)), #selector(upload(_:)), #selector(disconnect(_:)):
+            return model.isConnected || (action == #selector(disconnect(_:)) && model.isBusy)
+        case #selector(download(_:)), #selector(deleteSelection(_:)):
+            return model.isConnected && !model.selection.isEmpty
+        case #selector(renameSelection(_:)):
+            return model.isConnected && model.selection.count == 1
+        case #selector(goUp(_:)):
+            return model.isConnected && model.path.count > 1
+        default:
+            return true
+        }
+    }
+
+    func validateToolbarItem(_ item: NSToolbarItem) -> Bool { isEnabled(item.action) }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(selectPage(_:)) {
+            item.state = item.tag == model.page.rawValue ? .on : .off
+            return true
+        }
+        return isEnabled(item.action)
+    }
+
+    // MARK: Search (filter)
+
+    func controlTextDidChange(_ obj: Notification) {
+        if let field = obj.object as? NSSearchField { model.filter = field.stringValue }
+    }
+
+    // MARK: Toolbar
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [.toggleSidebar, .sidebarTrackingSeparator, .pages, .flexibleSpace,
+         .refresh, .newFolder, .upload, .download, .delete, .disconnect, .search]
+    }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        toolbarDefaultItemIdentifiers(toolbar) + [.space]
+    }
+
+    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
+                 willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        switch id {
+        case .pages:
+            // Page switcher: native toolbar item group with the tabs role (Activity Monitor look on macOS 27).
+            let titles = BrowserPage.allCases.map(\.title)
+            let group = NSToolbarItemGroup(itemIdentifier: id, titles: titles, selectionMode: .selectOne,
+                                           labels: titles, target: self, action: #selector(selectPage(_:)))
+            group.controlRepresentation = .expanded
+            if #available(macOS 27.0, *) { group.role = .tabs }
+            group.selectedIndex = model.page.rawValue
+            group.label = "頁面"
+            pagesGroup = group
+            return group
+        case .refresh: return button(id, "重新整理", "arrow.clockwise", #selector(refresh(_:)))
+        case .newFolder: return button(id, "新增資料夾", "folder.badge.plus", #selector(newFolder(_:)))
+        case .upload: return button(id, "上傳", "square.and.arrow.up", #selector(upload(_:)))
+        case .download: return button(id, "下載", "square.and.arrow.down", #selector(download(_:)))
+        case .delete: return button(id, "刪除", "trash", #selector(deleteSelection(_:)))
+        case .disconnect: return button(id, "中斷連線", "eject", #selector(disconnect(_:)))
+        case .search:
+            let item = NSSearchToolbarItem(itemIdentifier: id)
+            item.searchField.placeholderString = "篩選此資料夾"
+            item.searchField.delegate = self
+            item.label = "篩選"
+            return item
+        default:
+            return nil
+        }
+    }
+
+    private func button(_ id: NSToolbarItem.Identifier, _ label: String, _ symbol: String, _ action: Selector) -> NSToolbarItem {
+        let item = NSToolbarItem(itemIdentifier: id)
+        item.label = label
+        item.toolTip = label
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        item.target = self
+        item.action = action
+        item.isBordered = true
+        return item
+    }
+}
