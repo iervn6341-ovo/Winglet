@@ -33,9 +33,13 @@ UI 依照專案 `macos-ui-design` skill：
 
 ```bash
 cd CyberduckSwift
-scripts/build-app.sh          # 產生 build/Cyberduck Swift.app（release，ad-hoc 簽章）
+scripts/build-app.sh          # 產生 build/Cyberduck Swift.app（release）
 open "build/Cyberduck Swift.app"
 ```
+
+**簽章**：第一次在終端機執行 `build-app.sh` 時，會列出這台 Mac 的簽章憑證讓你選，選擇記在 `.codesign-identity`（不進 git）；要重選加 `--choose-identity`，也可用環境變數 `CODESIGN_IDENTITY`（憑證名稱、SHA-1，或 `-` 表示 ad-hoc）。沒有終端機時（例如 CI）用 ad-hoc。
+
+建議選一張憑證；免費 Apple ID 在 Xcode › 設定 › 帳號 建立的「Apple Development」憑證就可以。用固定憑證簽章時，App 的身分在每次重新建置後都相同，鑰匙圈會直接把它自己存的密碼交給它，不會要求輸入 Mac 密碼；ad-hoc 簽章的身分是每次建置都不同的雜湊值，所以每次重新建置後鑰匙圈都會再詢問。這樣簽的 App 只能在自己的 Mac 上用，要發給別人需要 Developer ID 與公證。
 
 測試：
 
@@ -70,4 +74,4 @@ Google Drive、Dropbox、OneDrive 需要你自己註冊的 OAuth 應用程式用
 - FTP 只支援被動模式；FTPS 為了讓資料通道重用控制通道的 TLS session，使用已棄用的 Secure Transport（`SSLSetPeerID`），因此 FTPS 最高為 TLS 1.2。
 - SFTP 使用 [Citadel](https://github.com/orlandos-nl/Citadel)；它依賴第三方的 `swift-nio-ssh` fork，升級前請審視。
 - 主機金鑰採「首次信任」並存在 `~/Library/Application Support/Cyberduck Swift/known_hosts.json`，不讀取 `~/.ssh/known_hosts`。
-- ad-hoc 簽章的 App 每次重新建置後，鑰匙圈可能會再詢問一次存取權限。
+- 改用另一張憑證（或 ad-hoc）簽章後，之前存的密碼第一次讀取時鑰匙圈會再詢問一次。
