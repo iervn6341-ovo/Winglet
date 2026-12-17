@@ -95,6 +95,10 @@ xcrun actool Resources/AppIcon.icon --compile "$APP/Contents/Resources" \
     --output-format human-readable-text >/dev/null
 rm -f "$PARTIAL"
 codesign --force --sign "$IDENTITY" --timestamp=none "$APP"
+# The bundle was deleted and made again: tell Launch Services, so Finder and the Dock pick up
+# the new icon instead of showing a blank one from their cache.
+touch "$APP"
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP" || true
 if [ "$IDENTITY" = "-" ]; then
     echo "Built $APP (ad-hoc signed)"
 else
