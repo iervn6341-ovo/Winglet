@@ -138,6 +138,7 @@ final class BrowserModel: ObservableObject {
         case .connecting: return "連線中…"
         case .failed: return "連線失敗"
         case .connected:
+            if usesPathIDs { return displayPath(of: nil) }
             let names = path.map(\.name)
             return names.count <= 1 ? (names.first ?? "") : names.joined(separator: " › ")
         }
@@ -218,7 +219,7 @@ final class BrowserModel: ObservableObject {
             }
             services.accounts.markUsed(account.id)
             state = .connected
-            path = [fs.home]
+            path = usesPathIDs ? RemotePath.ancestry(of: fs.home) : [fs.home]
             onChange?()
             await reload()
         } catch {
@@ -490,6 +491,14 @@ extension BrowserModel {
 extension BrowserModel {
     /// The path people see for `item` (or the current folder): the server path for SFTP, FTP and
     /// Dropbox, the folder names from the breadcrumbs for Google Drive and OneDrive, whose ids are not paths.
+    /// SFTP and FTP name folders by their full path, so the breadcrumbs can start at "/".
+    var usesPathIDs: Bool {
+        switch account?.kind {
+        case .sftp?, .ftp?, .ftpsExplicit?, .ftpsImplicit?: return true
+        default: return false
+        }
+    }
+
     func displayPath(of item: RemoteItem?) -> String {
         let usesIDs = account.map { $0.kind == .googleDrive || $0.kind == .oneDrive } ?? false
         if !usesIDs, let target = item ?? currentDirectory {

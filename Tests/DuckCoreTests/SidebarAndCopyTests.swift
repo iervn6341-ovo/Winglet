@@ -61,3 +61,13 @@ final class SidebarAndCopyTests: XCTestCase {
         XCTAssertEqual(RemoteCopy.copyName(for: "v1.2", isDirectory: true, existing: ["v1.2"]), "v1.2 拷貝")
     }
 }
+
+final class RemotePathAncestryTests: XCTestCase {
+    func testAncestryStartsAtRoot() {
+        let home = RemoteItem(id: "/home/ubuntu", name: "ubuntu", isDirectory: true)
+        XCTAssertEqual(RemotePath.ancestry(of: home).map(\.id), ["/", "/home", "/home/ubuntu"])
+        XCTAssertEqual(RemotePath.ancestry(of: home).map(\.name), ["/", "home", "ubuntu"])
+        let root = RemoteItem(id: "/", name: "/", isDirectory: true)
+        XCTAssertEqual(RemotePath.ancestry(of: root).map(\.id), ["/"])
+    }
+}

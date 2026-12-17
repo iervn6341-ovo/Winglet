@@ -286,6 +286,19 @@ public enum RemotePath {
         return parent.hasSuffix("/") ? parent + name : parent + "/" + name
     }
 
+    /// "/home/ubuntu" → the folders "/", "/home" and "/home/ubuntu", for breadcrumbs from the root.
+    public static func ancestry(of folder: RemoteItem) -> [RemoteItem] {
+        guard folder.id.hasPrefix("/") else { return [folder] }
+        var result = [RemoteItem(id: "/", name: "/", isDirectory: true)]
+        var current = ""
+        for part in folder.id.split(separator: "/") {
+            current += "/" + part
+            result.append(RemoteItem(id: current, name: String(part), isDirectory: true))
+        }
+        if result.count > 1 { result[result.count - 1] = folder }
+        return result
+    }
+
     public static func parent(of path: String) -> String {
         guard path != "/", !path.isEmpty else { return "/" }
         var trimmed = path
