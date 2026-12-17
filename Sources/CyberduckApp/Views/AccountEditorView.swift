@@ -142,7 +142,7 @@ struct AccountEditorView: View {
                 if draft.sshAuthentication == .privateKey {
                     ModuleRow(label: "私密金鑰") {
                         HStack(spacing: 8) {
-                            StableTextField(placeholder: "~/.ssh/id_ed25519", text: $draft.privateKeyPath, monospaced: true)
+                            StableTextField(placeholder: "選填，預設 ~/.ssh/id_ed25519 或 id_rsa", text: $draft.privateKeyPath, monospaced: true)
                             Button("選擇…", action: choosePrivateKey).innerAction()
                         }
                     }

@@ -201,8 +201,17 @@ public struct Account: Codable, Identifiable, Hashable, Sendable {
         if host.trimmingCharacters(in: .whitespaces).isEmpty { return "請輸入伺服器位址。" }
         if !(1...65535).contains(port) { return "連接埠必須介於 1 到 65535。" }
         if kind == .sftp && username.isEmpty { return "SFTP 需要使用者名稱。" }
-        if kind == .sftp && sshAuthentication == .privateKey && privateKeyPath.isEmpty { return "請選擇私密金鑰檔案。" }
         return nil
+    }
+
+    /// Keys tried when no private key is chosen, in OpenSSH's order.
+    public static let defaultPrivateKeyPaths = ["~/.ssh/id_ed25519", "~/.ssh/id_rsa"]
+
+    /// The private key file to use: the chosen one, otherwise the first default key that exists.
+    public func resolvedPrivateKeyPath(fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> String? {
+        let chosen = privateKeyPath.trimmingCharacters(in: .whitespaces)
+        if !chosen.isEmpty { return (chosen as NSString).expandingTildeInPath }
+        return Self.defaultPrivateKeyPaths.map { ($0 as NSString).expandingTildeInPath }.first(where: fileExists)
     }
 }
 

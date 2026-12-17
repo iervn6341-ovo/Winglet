@@ -106,4 +106,15 @@ final class CredentialStoreTests: XCTestCase {
         XCTAssertEqual(Account(kind: .sftp, sshAuthentication: .privateKey).secretKind, .passphrase)
         XCTAssertEqual(Account(kind: .ftp, sshAuthentication: .privateKey).secretKind, .password)
     }
+
+    func testPrivateKeyPathIsOptional() {
+        var key = Account(kind: .sftp, host: "h", username: "u", sshAuthentication: .privateKey)
+        XCTAssertNil(key.validationMessage, "an empty path falls back to the default keys")
+        let home = ("~" as NSString).expandingTildeInPath
+        XCTAssertEqual(key.resolvedPrivateKeyPath { $0 == home + "/.ssh/id_rsa" }, home + "/.ssh/id_rsa")
+        XCTAssertEqual(key.resolvedPrivateKeyPath { _ in true }, home + "/.ssh/id_ed25519", "ed25519 first")
+        XCTAssertNil(key.resolvedPrivateKeyPath { _ in false })
+        key.privateKeyPath = "~/keys/server"
+        XCTAssertEqual(key.resolvedPrivateKeyPath { _ in false }, home + "/keys/server", "a chosen key is used as is")
+    }
 }

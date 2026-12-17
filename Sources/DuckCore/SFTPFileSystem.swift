@@ -78,10 +78,14 @@ public final class SFTPFileSystem: RemoteFileSystem {
         case .password:
             return .passwordBased(username: account.username, password: secrets.password(for: account.id) ?? "")
         case .privateKey:
-            let path = (account.privateKeyPath as NSString).expandingTildeInPath
+            guard let path = account.resolvedPrivateKeyPath() else {
+                throw DuckError.authenticationFailed(
+                    "找不到私密金鑰：未指定路徑，且 \(Account.defaultPrivateKeyPaths.joined(separator: "、")) 都不存在。")
+            }
             guard let text = try? String(contentsOfFile: path, encoding: .utf8) else {
                 throw DuckError.authenticationFailed("無法讀取私密金鑰 \(path)")
             }
+            transcript?.log(.info, "使用私密金鑰 \((path as NSString).abbreviatingWithTildeInPath)")
             // The key's own passphrase, stored apart from the login password.
             let secret = secrets.secret(.passphrase, for: account.id) ?? ""
             let passphrase = secret.isEmpty ? nil : Data(secret.utf8)
