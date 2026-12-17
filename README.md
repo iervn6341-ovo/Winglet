@@ -1,6 +1,6 @@
 # Winglet
 
-Winglet：以 Swift 重新撰寫的 Cyberduck macOS 原生版本（第一階段）。和 Java 版並存、互不影響。
+Winglet：以 Swift 重新撰寫、源自 [Cyberduck](https://github.com/iterate-ch/cyberduck) 的 macOS 原生檔案傳輸 App（第一階段）。依 Cyberduck 的授權以 GPL-3.0 釋出（見 `LICENSE`）。
 
 ## 功能
 
@@ -27,12 +27,17 @@ UI 依照專案 `macos-ui-design` skill：
 
 其他介面細節：工具列按鈕使用原生「圖示與文字」模式（名稱顯示在按鈕下方）；新增／編輯帳號的視窗依內容調整高度、不捲動，必要時主視窗會暫時變高，關閉後還原；滑鼠停在按鈕上約 0.35 秒就會顯示提示（`NSInitialToolTipDelay`，可用 `defaults write` 覆寫）。
 
+## 下載
+
+[GitHub Actions](../../actions/workflows/build.yml) 每次推送到 `main` 都會建置並測試，打包好的 `Winglet.zip` 在該次執行的 Artifacts；推送 `v*` 標籤（例如 `git tag v0.1.0 && git push origin v0.1.0`）會另外發布到 [Releases](../../releases)。
+
+CI 沒有簽章憑證，App 是 ad-hoc 簽章、也沒有經過 Apple 公證，所以下載後第一次打開會被 Gatekeeper 擋下：到「系統設定 › 隱私權與安全性」按「強制打開」，或在終端機執行 `xattr -dr com.apple.quarantine Winglet.app`。CI 版只有 Apple silicon（arm64）。
+
 ## 建置與執行
 
-需要 Xcode 26 以上，App 最低支援 macOS 26（Liquid Glass API）；`role = .tabs` 在 macOS 27 才有，舊版退回一般分段控制。
+需要 Xcode 27（macOS 27 SDK）才能編譯；App 最低支援 macOS 26（Liquid Glass API），`role = .tabs` 在 macOS 27 才有，macOS 26 上退回一般分段控制。
 
 ```bash
-cd CyberduckSwift
 scripts/build-app.sh          # 產生 build/Winglet.app（release）
 open "build/Winglet.app"
 ```

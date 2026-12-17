@@ -1,0 +1,5 @@
+.build/
+build/
+.swiftpm/
+.codesign-identity
+.DS_Store
