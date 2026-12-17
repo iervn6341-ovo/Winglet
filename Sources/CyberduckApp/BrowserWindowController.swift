@@ -197,6 +197,42 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSToo
         content.presentAsSheet(controller)
     }
 
+    /// "複製至… / 移動至…": picks a folder on this connection, then copies or moves `items` there.
+    func chooseDestination(for items: [RemoteItem], move: Bool) {
+        guard let content = window?.contentViewController, let fs = model.fs,
+              let directory = model.currentDirectory, !items.isEmpty else { return }
+        var host: NSViewController?
+        let picker = FolderPickerView(title: move ? "將 \(items.count) 個項目移動至" : "將 \(items.count) 個項目複製至",
+                                      action: move ? "移動" : "複製", fs: fs, path: model.path,
+                                      excluded: Set(items.filter(\.isDirectory).map(\.id))) { [weak self] destination in
+            if let host { content.dismiss(host) }
+            guard let self, let destination else { return }
+            self.model.transfer(items, in: directory, of: self.model, into: destination, move: move)
+        }
+        let controller = NSHostingController(rootView: picker)
+        controller.sizingOptions = [.preferredContentSize]
+        host = controller
+        content.presentAsSheet(controller)
+    }
+
+    /// ⌘C: remembers the selection for ⌘V (here or in another tab).
+    func copyItems(_ items: [RemoteItem]) {
+        guard model.isConnected, let directory = model.currentDirectory, !items.isEmpty else { return }
+        RemoteClipboard.shared.copy(items, in: directory, from: model)
+    }
+
+    /// ⌘V: copies what ⌘C remembered into the current folder; files copied in Finder are uploaded.
+    func pasteItems() {
+        guard model.isConnected, let destination = model.currentDirectory else { return }
+        if let entry = RemoteClipboard.shared.current, let source = entry.source {
+            model.transfer(entry.items, in: entry.directory, of: source, into: destination, move: false)
+        } else if let urls = NSPasteboard.general.readObjects(forClasses: [NSURL.self],
+                                                               options: [.urlReadingFileURLsOnly: true]) as? [URL],
+                  !urls.isEmpty {
+            model.upload(urls)
+        }
+    }
+
     func deleteAccount(_ account: Account) {
         Task {
             let ok = await Alerts.confirm(window: window, title: "要刪除帳號「\(account.displayName)」嗎？",
@@ -215,13 +251,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSToo
         }
     }
 
+    /// Renames in place in the file list, like Finder (also Return, or a slow second click).
     func rename(_ item: RemoteItem) {
-        Task {
-            if let name = await Alerts.prompt(window: window, title: "重新命名", message: "「\(item.name)」的新名稱：",
-                                              initial: item.name, action: "重新命名") {
-                model.rename(item, to: name)
-            }
-        }
+        model.pendingRename = item.id
+    }
+
+    /// ⌥⌘C: the selected items' paths, one per line, or the current folder's when nothing is selected.
+    func copyPaths(_ items: [RemoteItem]) {
+        guard model.isConnected else { return }
+        let text = items.isEmpty ? model.displayPath(of: nil)
+                                 : items.map { model.displayPath(of: $0) }.joined(separator: "\n")
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
     }
 
     func delete(_ items: [RemoteItem]) {
@@ -262,8 +303,35 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSToo
     @objc func deleteSelection(_ sender: Any?) { delete(model.selectedItems) }
     @objc func renameSelection(_ sender: Any?) { if let item = model.selectedItems.first { rename(item) } }
     @objc func goUp(_ sender: Any?) { model.goUp() }
+    @objc func copyPath(_ sender: Any?) { copyPaths(model.selectedItems) }
+    /// ⌘Y, like Finder; space does the same in the file list.
+    @objc func quickLook(_ sender: Any?) {
+        guard let table = window?.contentView.flatMap(Self.fileTable(in:)) else { return }
+        window?.makeFirstResponder(table)  // Quick Look finds its data source through the responder chain
+        table.onSpace?()
+    }
+
+    private static func fileTable(in view: NSView) -> FileNSTableView? {
+        if let table = view as? FileNSTableView { return table }
+        for sub in view.subviews { if let found = fileTable(in: sub) { return found } }
+        return nil
+    }
+    @objc func copy(_ sender: Any?) { copyItems(model.selectedItems) }
+    @objc func paste(_ sender: Any?) { pasteItems() }
+    @objc func copyTo(_ sender: Any?) { chooseDestination(for: model.selectedItems, move: false) }
+    @objc func moveTo(_ sender: Any?) { chooseDestination(for: model.selectedItems, move: true) }
     @objc func disconnect(_ sender: Any?) { Task { await model.disconnect() } }
     @objc func newAccount(_ sender: Any?) { editAccount(nil) }
+    @objc func newGroup(_ sender: Any?) {
+        Task {
+            let accounts = AppServices.shared.accounts
+            if let name = await Alerts.prompt(window: window, title: "新增群組", message: "輸入群組名稱：",
+                                              initial: SidebarOrdering.uniqueName("新群組", in: accounts.groups),
+                                              action: "建立") {
+                accounts.addGroup(named: name)
+            }
+        }
+    }
 
     /// Toolbar button: opens the activity panel on its last page, or closes it.
     @objc func toggleActivity(_ sender: Any?) { animateActivity { $0.toggleActivity() } }
@@ -297,8 +365,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSToo
         switch action {
         case #selector(refresh(_:)), #selector(newFolder(_:)), #selector(upload(_:)), #selector(disconnect(_:)):
             return model.isConnected || (action == #selector(disconnect(_:)) && model.isBusy)
-        case #selector(download(_:)), #selector(deleteSelection(_:)):
+        case #selector(download(_:)), #selector(deleteSelection(_:)), #selector(copy(_:)), #selector(quickLook(_:)),
+             #selector(copyTo(_:)), #selector(moveTo(_:)):
             return model.isConnected && !model.selection.isEmpty
+        case #selector(copyPath(_:)):
+            return model.isConnected
+        case #selector(paste(_:)):
+            return model.isConnected && (RemoteClipboard.shared.current != nil
+                || NSPasteboard.general.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]))
         case #selector(renameSelection(_:)):
             return model.isConnected && model.selection.count == 1
         case #selector(goUp(_:)):

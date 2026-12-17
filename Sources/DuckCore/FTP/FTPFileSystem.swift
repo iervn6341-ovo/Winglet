@@ -88,7 +88,7 @@ public final class FTPFileSystem: RemoteFileSystem {
             var items = machine ? FTPListParser.parseMLSD(lines, in: directory.id)
                                 : FTPListParser.parseLIST(lines, in: directory.id)
             // Resolve symbolic links: they are folders if we can change into them.
-            for idx in items.indices where items[idx].contentType == "symlink" {
+            for idx in items.indices where items[idx].isSymbolicLink {
                 if let r = try? c.command("CWD \(items[idx].id)"), r.isPositiveCompletion {
                     items[idx].isDirectory = true
                     items[idx].size = nil
@@ -152,6 +152,14 @@ public final class FTPFileSystem: RemoteFileSystem {
 
     public func rename(_ item: RemoteItem, in directory: RemoteItem, to newName: String) async throws {
         let target = RemotePath.join(RemotePath.parent(of: item.id), newName)
+        _ = try await withBrowse { c -> FTPReply in
+            _ = try c.expect("RNFR \(item.id)", 300...399)
+            return try c.expect("RNTO \(target)")
+        }
+    }
+
+    public func move(_ item: RemoteItem, from directory: RemoteItem, to destination: RemoteItem) async throws {
+        let target = RemotePath.join(destination.id, item.name)
         _ = try await withBrowse { c -> FTPReply in
             _ = try c.expect("RNFR \(item.id)", 300...399)
             return try c.expect("RNTO \(target)")

@@ -171,7 +171,7 @@ public enum FTPListParser {
                           size: isDir ? nil : Int64(sizeText),
                           modified: calendar.date(from: comps),
                           permissions: perms,
-                          contentType: type == "l" ? "symlink" : nil)
+                          contentType: type == "l" ? RemoteItem.symlinkContentType : nil)
     }
 
     static func parseWindows(_ line: String, in directory: String) -> RemoteItem? {

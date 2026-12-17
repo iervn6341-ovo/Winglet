@@ -28,17 +28,123 @@ final class AppServices {
 /// The saved accounts ("bookmarks"), observed by every sidebar.
 @MainActor
 final class AccountsModel: ObservableObject {
+    /// In display order: ungrouped accounts, then each group's, as arranged in the sidebar.
     @Published private(set) var accounts: [Account]
+    @Published private(set) var layout: SidebarLayout
     @Published var lastError: String?
     private let repository: AccountRepository
+    private let layoutURL: URL
 
-    init(repository: AccountRepository) {
+    init(repository: AccountRepository,
+         layoutURL: URL = AppPaths.supportDirectory.appendingPathComponent("sidebar.json")) {
         self.repository = repository
-        self.accounts = repository.load()
+        self.layoutURL = layoutURL
+        let loaded = (try? Data(contentsOf: layoutURL)).flatMap { try? JSONDecoder().decode(SidebarLayout.self, from: $0) }
+        let layout = loaded ?? SidebarLayout()
+        var list = repository.load()
+        if loaded == nil {
+            // Before the list could be arranged it was sorted by name; keep that as the starting order.
+            list.sort { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+        }
+        self.layout = layout
+        self.accounts = SidebarOrdering.ordered(list, groups: layout.groups)
+        if loaded == nil { persistLayout() }
     }
 
-    var sorted: [Account] {
-        accounts.sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+    var groups: [String] { layout.groups }
+
+    func accounts(inGroup group: String) -> [Account] {
+        let known = Set(layout.groups)
+        return accounts.filter { group.isEmpty ? ($0.group.isEmpty || !known.contains($0.group)) : $0.group == group }
+    }
+
+    func isCollapsed(_ group: String) -> Bool { layout.collapsed.contains(group) }
+
+    /// The accounts the sidebar shows, collapsed groups left out (for arrow-key selection).
+    var visible: [Account] {
+        accounts.filter { account in
+            let group = layout.groups.contains(account.group) ? account.group : ""
+            return group.isEmpty || !isCollapsed(group)
+        }
+    }
+
+    // MARK: Groups and order
+
+    func move(_ id: UUID, to target: SidebarOrdering.Target) {
+        let moved = SidebarOrdering.move(id, to: target, in: accounts, groups: layout.groups)
+        guard moved != accounts else { return }
+        accounts = moved
+        persist()
+    }
+
+    /// Moves `id` up or down one row within its section.
+    func nudge(_ id: UUID, by delta: Int) {
+        guard let account = account(id) else { return }
+        let section = accounts(inGroup: layout.groups.contains(account.group) ? account.group : "")
+        guard let index = section.firstIndex(where: { $0.id == id }),
+              section.indices.contains(index + delta) else { return }
+        let neighbour = section[index + delta]
+        move(id, to: .account(neighbour.id))
+    }
+
+    @discardableResult
+    func addGroup(named name: String) -> String {
+        let unique = SidebarOrdering.uniqueName(name, in: layout.groups)
+        layout.groups.append(unique)
+        persistLayout()
+        return unique
+    }
+
+    func renameGroup(_ old: String, to new: String) {
+        let trimmed = new.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let index = layout.groups.firstIndex(of: old), !trimmed.isEmpty, trimmed != old else { return }
+        let name = SidebarOrdering.uniqueName(trimmed, in: layout.groups.filter { $0 != old })
+        layout.groups[index] = name
+        layout.collapsed = layout.collapsed.map { $0 == old ? name : $0 }
+        for i in accounts.indices where accounts[i].group == old { accounts[i].group = name }
+        persistLayout()
+        persist()
+    }
+
+    /// Removes the group; its accounts stay, ungrouped.
+    func removeGroup(_ name: String) {
+        guard layout.groups.contains(name) else { return }
+        let members = accounts(inGroup: name).map(\.id)
+        for id in members { move(id, to: .groupEnd("")) }
+        layout.groups.removeAll { $0 == name }
+        layout.collapsed.removeAll { $0 == name }
+        accounts = SidebarOrdering.ordered(accounts, groups: layout.groups)
+        persistLayout()
+        persist()
+    }
+
+    /// Puts group `name` before `other` (or last when `other` is nil).
+    func moveGroup(_ name: String, before other: String?) {
+        guard name != other, var groups = Optional(layout.groups), let from = groups.firstIndex(of: name) else { return }
+        groups.remove(at: from)
+        let to = other.flatMap { groups.firstIndex(of: $0) } ?? groups.count
+        groups.insert(name, at: to)
+        guard groups != layout.groups else { return }
+        layout.groups = groups
+        accounts = SidebarOrdering.ordered(accounts, groups: groups)
+        persistLayout()
+        persist()
+    }
+
+    func setCollapsed(_ group: String, _ collapsed: Bool) {
+        layout.collapsed.removeAll { $0 == group }
+        if collapsed { layout.collapsed.append(group) }
+        persistLayout()
+    }
+
+    private func persistLayout() {
+        do {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try encoder.encode(layout).write(to: layoutURL, options: .atomic)
+        } catch {
+            lastError = "無法儲存連線清單的排列：\(error.localizedDescription)"
+        }
     }
 
     func account(_ id: UUID) -> Account? { accounts.first { $0.id == id } }
@@ -49,6 +155,7 @@ final class AccountsModel: ObservableObject {
         } else {
             accounts.append(account)
         }
+        accounts = SidebarOrdering.ordered(accounts, groups: layout.groups)
         persist()
     }
 

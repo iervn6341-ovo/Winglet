@@ -3,6 +3,8 @@ import DuckCore
 
 enum TransferDirection {
     case download, upload
+    /// Between folders or connections on the server side: no local file to show.
+    case copy, move
 }
 
 enum TransferState: Equatable {
@@ -17,7 +19,7 @@ final class TransferItem: ObservableObject, Identifiable {
     let name: String
     let direction: TransferDirection
     let totalBytes: Int64?
-    let localURL: URL
+    let localURL: URL?
     /// Remote folder an upload goes to, used to refresh the listing afterwards.
     var uploadTargetID: String?
     @Published var transferred: Int64 = 0
@@ -27,7 +29,7 @@ final class TransferItem: ObservableObject, Identifiable {
     fileprivate var waiters: [CheckedContinuation<Void, Error>] = []
     private var lastUpdate = Date.distantPast
 
-    init(name: String, direction: TransferDirection, totalBytes: Int64?, localURL: URL) {
+    init(name: String, direction: TransferDirection, totalBytes: Int64?, localURL: URL?) {
         self.name = name
         self.direction = direction
         self.totalBytes = totalBytes
@@ -78,6 +80,7 @@ final class TransferManager: ObservableObject {
         var running = items.filter { $0.state == .running }.count
         for item in items.reversed() where item.state == .queued && running < limit {
             running += 1
+            objectWillChange.send()
             item.state = .running
             let work = item.work
             item.task = Task { [weak self] in
@@ -93,7 +96,7 @@ final class TransferManager: ObservableObject {
                     item.state = Task.isCancelled ? .cancelled : .failed(error.localizedDescription)
                 }
                 if item.state == .cancelled, item.direction == .download {
-                    try? FileManager.default.removeItem(at: item.localURL)
+                    if let url = item.localURL { try? FileManager.default.removeItem(at: url) }
                 }
                 item.work = nil
                 let waiters = item.waiters
@@ -105,6 +108,8 @@ final class TransferManager: ObservableObject {
                     default: waiter.resume(throwing: CancellationError())
                     }
                 }
+                // The counts shown in the panel and on the toolbar badge are worked out from the states.
+                self?.objectWillChange.send()
                 self?.onFinished?(item)
                 self?.pump()
             }

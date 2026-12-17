@@ -120,7 +120,7 @@ struct TransferRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: item.direction == .download ? "arrow.down.circle" : "arrow.up.circle")
+            Image(systemName: item.direction.symbolName)
                 .font(.title3)
                 .foregroundStyle(.secondary)
                 .frame(width: 24)
@@ -137,8 +137,8 @@ struct TransferRow: View {
                     .innerAction(circle: true)
                     .help("取消")
                     .accessibilityLabel("取消傳輸 \(item.name)")
-            } else if item.state == .finished {
-                Button { NSWorkspace.shared.activateFileViewerSelecting([item.localURL]) } label: {
+            } else if item.state == .finished, let localURL = item.localURL {
+                Button { NSWorkspace.shared.activateFileViewerSelecting([localURL]) } label: {
                     Image(systemName: "magnifyingglass").font(.caption.weight(.bold))
                 }
                 .innerAction(circle: true)
@@ -157,7 +157,13 @@ struct TransferRow: View {
         switch item.state {
         case .queued: return "等待中"
         case .running: return total.map { "\(done) / \($0)" } ?? done
-        case .finished: return item.direction == .download ? "已下載 · \(total ?? done)" : "已上傳 · \(total ?? done)"
+        case .finished:
+            switch item.direction {
+            case .download: return "已下載 · \(total ?? done)"
+            case .upload: return "已上傳 · \(total ?? done)"
+            case .copy: return "已複製"
+            case .move: return "已搬移"
+            }
         case .failed(let m): return "失敗：\(m)"
         case .cancelled: return "已取消"
         }
@@ -227,6 +233,17 @@ struct LogPane: View {
         case .request: return .primary
         case .response: return .secondary
         case .info: return .blue
+        }
+    }
+}
+
+extension TransferDirection {
+    var symbolName: String {
+        switch self {
+        case .download: return "arrow.down.circle"
+        case .upload: return "arrow.up.circle"
+        case .copy: return "plus.square.on.square"
+        case .move: return "arrow.right.square"
         }
     }
 }

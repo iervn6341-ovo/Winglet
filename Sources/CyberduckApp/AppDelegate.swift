@@ -115,6 +115,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         file.addItem(withTitle: "新增分頁", action: #selector(newTab(_:)), keyEquivalent: "t")
         file.addItem(withTitle: "新增視窗", action: #selector(newBrowserWindow(_:)), keyEquivalent: "n")
         file.addItem(withTitle: "新增帳號…", action: #selector(BrowserWindowController.newAccount(_:)), keyEquivalent: "k")
+        file.addItem(withTitle: "新增群組…", action: #selector(BrowserWindowController.newGroup(_:)), keyEquivalent: "")
         let quick = NSMenuItem(title: "快速連線", action: nil, keyEquivalent: "")
         quickConnectMenu.delegate = self
         quick.submenu = quickConnectMenu
@@ -123,7 +124,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         file.addItem(withTitle: "新增資料夾…", action: #selector(BrowserWindowController.newFolder(_:)), keyEquivalent: "N")
         file.addItem(withTitle: "上傳…", action: #selector(BrowserWindowController.upload(_:)), keyEquivalent: "u")
         file.addItem(withTitle: "下載", action: #selector(BrowserWindowController.download(_:)), keyEquivalent: "d")
-        file.addItem(withTitle: "重新命名…", action: #selector(BrowserWindowController.renameSelection(_:)), keyEquivalent: "")
+        file.addItem(withTitle: "快速查看", action: #selector(BrowserWindowController.quickLook(_:)), keyEquivalent: "y")
+        file.addItem(withTitle: "重新命名", action: #selector(BrowserWindowController.renameSelection(_:)), keyEquivalent: "")
+        file.addItem(withTitle: "複製至…", action: #selector(BrowserWindowController.copyTo(_:)), keyEquivalent: "")
+        file.addItem(withTitle: "移動至…", action: #selector(BrowserWindowController.moveTo(_:)), keyEquivalent: "")
         let delete = file.addItem(withTitle: "刪除…", action: #selector(BrowserWindowController.deleteSelection(_:)), keyEquivalent: "\u{8}")
         delete.keyEquivalentModifierMask = [.command]
         file.addItem(.separator())
@@ -139,6 +143,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         edit.addItem(withTitle: "拷貝", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         edit.addItem(withTitle: "貼上", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "全選", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        edit.addItem(.separator())
+        let copyPath = edit.addItem(withTitle: "拷貝路徑", action: #selector(BrowserWindowController.copyPath(_:)), keyEquivalent: "c")
+        copyPath.keyEquivalentModifierMask = [.command, .option]
         main.addItem(submenu(edit, title: "編輯"))
 
         let view = NSMenu(title: "顯示方式")

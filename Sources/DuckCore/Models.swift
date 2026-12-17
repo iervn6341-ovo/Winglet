@@ -94,6 +94,8 @@ public struct Account: Codable, Identifiable, Hashable, Sendable {
     /// Save the login password in the Keychain ("Add to Keychain"). When off, the password is asked
     /// for on connect and kept only until the app quits.
     public var savePassword: Bool
+    /// The sidebar group the account is listed in; empty when it is in no group.
+    public var group: String
 
     public init(id: UUID = UUID(),
                 name: String = "",
@@ -106,7 +108,8 @@ public struct Account: Codable, Identifiable, Hashable, Sendable {
                 initialPath: String = "",
                 cloudIdentity: String = "",
                 lastUsed: Date? = nil,
-                savePassword: Bool = true) {
+                savePassword: Bool = true,
+                group: String = "") {
         self.id = id
         self.name = name
         self.kind = kind
@@ -119,11 +122,12 @@ public struct Account: Codable, Identifiable, Hashable, Sendable {
         self.cloudIdentity = cloudIdentity
         self.lastUsed = lastUsed
         self.savePassword = savePassword
+        self.group = group
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, kind, host, port, username, sshAuthentication, privateKeyPath, initialPath,
-             cloudIdentity, lastUsed, savePassword
+             cloudIdentity, lastUsed, savePassword, group
     }
 
     /// Accounts saved before `savePassword` existed load with the old behaviour (saved).
@@ -141,6 +145,7 @@ public struct Account: Codable, Identifiable, Hashable, Sendable {
         cloudIdentity = try c.decode(String.self, forKey: .cloudIdentity)
         lastUsed = try c.decodeIfPresent(Date.self, forKey: .lastUsed)
         savePassword = try c.decodeIfPresent(Bool.self, forKey: .savePassword) ?? true
+        group = try c.decodeIfPresent(String.self, forKey: .group) ?? ""
     }
 
     /// The account logs in with a password that must be known before connecting
@@ -228,6 +233,10 @@ public struct RemoteItem: Identifiable, Hashable, Sendable {
     /// Provider specific type information (e.g. Google Docs mime type).
     public var contentType: String?
 
+    /// `contentType` of a symbolic link (SFTP, FTP). `isDirectory` then says whether it opens like a folder.
+    public static let symlinkContentType = "symlink"
+    public var isSymbolicLink: Bool { contentType == Self.symlinkContentType }
+
     public init(id: String, name: String, isDirectory: Bool, size: Int64? = nil,
                 modified: Date? = nil, permissions: String? = nil, contentType: String? = nil) {
         self.id = id
@@ -246,6 +255,8 @@ public enum DuckError: LocalizedError, Equatable {
     /// The private key could not be loaded without (the right) passphrase.
     case passphraseRequired(String)
     case protocolError(String)
+    /// Could not connect or log in for a reason the app cannot pin down: check the connection details.
+    case connectionFailed(String)
     case server(code: Int, message: String)
     case hostKeyRejected(String)
     case missingConfiguration(String)
@@ -258,6 +269,7 @@ public enum DuckError: LocalizedError, Equatable {
         case .authenticationFailed(let m): return "登入失敗：\(m)"
         case .passphraseRequired(let m): return "登入失敗：\(m)"
         case .protocolError(let m): return "通訊協定錯誤：\(m)"
+        case .connectionFailed(let m): return "連線失敗：\(m)"
         case .server(let code, let message): return "伺服器回應錯誤（\(code)）：\(message)"
         case .hostKeyRejected(let m): return "主機金鑰未被信任：\(m)"
         case .missingConfiguration(let m): return m
@@ -293,5 +305,117 @@ public enum RemotePath {
     public static func isValidName(_ name: String) -> Bool {
         let n = name.trimmingCharacters(in: .whitespaces)
         return !n.isEmpty && n != "." && n != ".." && !n.contains("/") && !n.contains("\0")
+    }
+}
+
+/// How the sidebar's connection list is arranged: the groups in order and which are collapsed.
+/// The accounts' own order is the order they are saved in.
+public struct SidebarLayout: Codable, Equatable, Sendable {
+    public var groups: [String]
+    public var collapsed: [String]
+
+    public init(groups: [String] = [], collapsed: [String] = []) {
+        self.groups = groups
+        self.collapsed = collapsed
+    }
+}
+
+/// Reordering and grouping of the connection list, kept apart from the UI so it can be tested.
+public enum SidebarOrdering {
+    /// Accounts in display order: ungrouped first, then each group in `groups` order.
+    /// An account naming a group that no longer exists is shown as ungrouped.
+    public static func ordered(_ accounts: [Account], groups: [String]) -> [Account] {
+        let known = Set(groups)
+        var result = accounts.filter { $0.group.isEmpty || !known.contains($0.group) }
+        for group in groups { result += accounts.filter { $0.group == group } }
+        return result
+    }
+
+    public enum Target: Equatable, Sendable {
+        /// Next to another account: before it, or after it when dragged from above.
+        case account(UUID)
+        /// To the top of a group ("" is the ungrouped section).
+        case groupStart(String)
+        /// To the end of a group.
+        case groupEnd(String)
+    }
+
+    /// `accounts` with `id` moved to `target`, already in display order.
+    public static func move(_ id: UUID, to target: Target, in accounts: [Account], groups: [String]) -> [Account] {
+        var list = ordered(accounts, groups: groups)
+        guard let from = list.firstIndex(where: { $0.id == id }) else { return list }
+        if case .account(let other) = target, other == id { return list }
+        var moving = list.remove(at: from)
+        let known = Set(groups)
+        func normalized(_ group: String) -> String { known.contains(group) ? group : "" }
+        let index: Int
+        switch target {
+        case .account(let other):
+            guard let to = list.firstIndex(where: { $0.id == other }) else { return ordered(accounts, groups: groups) }
+            moving.group = normalized(list[to].group)
+            // Dragged downwards past a row in the same group: it goes after that row.
+            let sameGroup = normalized(accounts.first { $0.id == id }?.group ?? "") == moving.group
+            index = sameGroup && from <= to ? to + 1 : to
+        case .groupStart(let group):
+            moving.group = normalized(group)
+            index = list.firstIndex { normalized($0.group) == moving.group } ?? insertionPoint(for: moving.group, in: list, groups: groups)
+        case .groupEnd(let group):
+            moving.group = normalized(group)
+            index = (list.lastIndex { normalized($0.group) == moving.group }).map { $0 + 1 }
+                ?? insertionPoint(for: moving.group, in: list, groups: groups)
+        }
+        list.insert(moving, at: min(max(index, 0), list.count))
+        return ordered(list, groups: groups)
+    }
+
+    /// Where an empty group's first account goes: after every earlier section.
+    private static func insertionPoint(for group: String, in list: [Account], groups: [String]) -> Int {
+        guard let position = groups.firstIndex(of: group) else { return 0 }
+        let earlier = Set(groups.prefix(position))
+        let known = Set(groups)
+        return list.filter { $0.group.isEmpty || !known.contains($0.group) || earlier.contains($0.group) }.count
+    }
+
+    /// A group name not yet in `groups`: "新群組", "新群組 2", ...
+    public static func uniqueName(_ base: String, in groups: [String]) -> String {
+        let trimmed = base.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = trimmed.isEmpty ? "新群組" : trimmed
+        guard groups.contains(name) else { return name }
+        var n = 2
+        while groups.contains("\(name) \(n)") { n += 1 }
+        return "\(name) \(n)"
+    }
+}
+
+/// A short reason for a network failure, instead of a raw system or NIO error dump.
+public enum NetworkErrorText {
+    public static func describe(_ error: Error) -> String {
+        let ns = error as NSError
+        if ns.domain == kCFErrorDomainCFNetwork as String {
+            switch ns.code {
+            case 2: return "找不到主機"                       // kCFHostErrorUnknown: the name did not resolve
+            case -2102, -1001: return "連線逾時"
+            default: break
+            }
+        }
+        if ns.domain == NSPOSIXErrorDomain {
+            switch Int32(ns.code) {
+            case ECONNREFUSED: return "連線被拒絕"
+            case ETIMEDOUT: return "連線逾時"
+            case EHOSTUNREACH, ENETUNREACH: return "網路無法連到主機"
+            case ECONNRESET: return "伺服器關閉了連線"
+            default: break
+            }
+        }
+        let text = String(describing: error).lowercased()
+        if text.contains("refused") { return "連線被拒絕" }
+        if text.contains("timeout") || text.contains("timed out") { return "連線逾時" }
+        if text.contains("unknown host") || text.contains("nodename nor servname") || text.contains("resolve") {
+            return "找不到主機"
+        }
+        if text.contains("unreachable") { return "網路無法連到主機" }
+        if text.contains("closed") || text.contains("eof") { return "伺服器關閉了連線" }
+        let raw = ns.localizedDescription
+        return raw.count > 120 ? String(raw.prefix(120)) + "…" : raw
     }
 }

@@ -134,4 +134,15 @@ public final class DropboxFileSystem: RemoteFileSystem {
         let target = RemotePath.join(RemotePath.parent(of: item.id), newName)
         try await http.send(rpc("/files/move_v2"), body: try jsonBody(["from_path": item.id, "to_path": target]))
     }
+
+    public func move(_ item: RemoteItem, from directory: RemoteItem, to destination: RemoteItem) async throws {
+        let target = RemotePath.join(destination.id, item.name)
+        try await http.send(rpc("/files/move_v2"), body: try jsonBody(["from_path": item.id, "to_path": target]))
+    }
+
+    public func copyOnServer(_ item: RemoteItem, to destination: RemoteItem, as name: String) async throws -> Bool {
+        let target = RemotePath.join(destination.id, name)
+        try await http.send(rpc("/files/copy_v2"), body: try jsonBody(["from_path": item.id, "to_path": target]))
+        return true
+    }
 }

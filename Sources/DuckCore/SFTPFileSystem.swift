@@ -114,12 +114,22 @@ public final class SFTPFileSystem: RemoteFileSystem {
                                                  reconnect: .never)
         } catch let error as DuckError {
             throw error
+        } catch SSHClientError.allAuthenticationOptionsFailed where account.sshAuthentication == .password {
+            throw DuckError.authenticationFailed("使用者名稱或密碼不正確。")
         } catch SSHClientError.allAuthenticationOptionsFailed {
-            throw DuckError.authenticationFailed(account.sshAuthentication == .password
-                ? "使用者名稱或密碼不正確。" : "伺服器不接受這把私密金鑰。")
+            // The server only says "no": a wrong user name or host fails the same way as a key it
+            // does not know, so this does not blame the key.
+            throw DuckError.connectionFailed(
+                "伺服器拒絕了登入。請確認主機、連接埠與使用者名稱正確，且這把私密金鑰（\(keyDescription)）的公開金鑰已加入伺服器的 authorized_keys。")
+        } catch SSHClientError.unsupportedPrivateKeyAuthentication {
+            throw DuckError.connectionFailed("伺服器不接受私密金鑰登入。請確認連線資訊，或改用密碼登入。")
+        } catch SSHClientError.unsupportedPasswordAuthentication {
+            throw DuckError.connectionFailed("伺服器不接受密碼登入。請確認連線資訊，或改用私密金鑰登入。")
         } catch {
             // Network and protocol failures are not login failures: no password prompt for these.
-            throw DuckError.protocolError(String(describing: error))
+            transcript?.log(.info, "連線錯誤：\(String(describing: error))")
+            throw DuckError.connectionFailed(
+                "無法連線到 \(account.host):\(account.port)。請確認主機名稱、連接埠與網路連線。（\(NetworkErrorText.describe(error))）")
         }
         self.client = client
         let sftp = try await client.openSFTP()
@@ -147,22 +157,34 @@ public final class SFTPFileSystem: RemoteFileSystem {
         let sftp = try requireSFTP()
         transcript?.log(.request, "READDIR \(directory.id)")
         let names = try await sftp.listDirectory(atPath: directory.id)
-        var items: [RemoteItem] = []
-        for component in names.flatMap(\.components) {
-            if component.filename == "." || component.filename == ".." { continue }
-            let path = RemotePath.join(directory.id, component.filename)
-            var attributes = component.attributes
-            let mode = attributes.permissions ?? 0
-            var isDir = (mode & 0o170000) == 0o040000
-            if (mode & 0o170000) == 0o120000, let target = try? await sftp.getAttributes(at: path) {
-                // Follow symbolic links to decide whether they can be opened as folders.
-                attributes = target
-                isDir = ((target.permissions ?? 0) & 0o170000) == 0o040000
+        let entries = names.flatMap(\.components).filter { $0.filename != "." && $0.filename != ".." }
+        // READDIR gives each entry's own (lstat) attributes. A symbolic link stays a link, with its
+        // own `l` permissions; only whether it opens like a folder comes from its target. The
+        // targets are asked for all at once: one after another, each link cost a round trip.
+        let linkTargets = await withTaskGroup(of: (Int, Bool).self) { group in
+            for (index, entry) in entries.enumerated() where Self.isLink(entry.attributes) {
+                let path = RemotePath.join(directory.id, entry.filename)
+                group.addTask {
+                    let target = try? await sftp.getAttributes(at: path)
+                    return (index, ((target?.permissions ?? 0) & 0o170000) == 0o040000)
+                }
             }
-            items.append(RemoteItem(id: path, name: component.filename, isDirectory: isDir,
-                                    size: attributes.size.map { Int64($0) },
+            var opensAsFolder: [Int: Bool] = [:]
+            for await (index, isFolder) in group { opensAsFolder[index] = isFolder }
+            return opensAsFolder
+        }
+        var items: [RemoteItem] = []
+        for (index, entry) in entries.enumerated() {
+            let attributes = entry.attributes
+            let isLink = Self.isLink(attributes)
+            let isDir = isLink ? (linkTargets[index] ?? false)
+                               : ((attributes.permissions ?? 0) & 0o170000) == 0o040000
+            items.append(RemoteItem(id: RemotePath.join(directory.id, entry.filename), name: entry.filename,
+                                    isDirectory: isDir,
+                                    size: isDir ? nil : attributes.size.map { Int64($0) },
                                     modified: attributes.accessModificationTime?.modificationTime,
-                                    permissions: attributes.permissions.map(Self.permissionString)))
+                                    permissions: attributes.permissions.map(Self.permissionString),
+                                    contentType: isLink ? RemoteItem.symlinkContentType : nil))
         }
         transcript?.log(.response, "\(items.count) 個項目")
         return items
@@ -237,6 +259,20 @@ public final class SFTPFileSystem: RemoteFileSystem {
         let target = RemotePath.join(RemotePath.parent(of: item.id), newName)
         transcript?.log(.request, "RENAME \(item.id) → \(target)")
         try await requireSFTP().rename(at: item.id, to: target)
+    }
+
+    public func move(_ item: RemoteItem, from directory: RemoteItem, to destination: RemoteItem) async throws {
+        let target = RemotePath.join(destination.id, item.name)
+        transcript?.log(.request, "RENAME \(item.id) → \(target)")
+        try await requireSFTP().rename(at: item.id, to: target)
+    }
+
+    private var keyDescription: String {
+        account.resolvedPrivateKeyPath().map { ($0 as NSString).abbreviatingWithTildeInPath } ?? "未指定"
+    }
+
+    static func isLink(_ attributes: SFTPFileAttributes) -> Bool {
+        ((attributes.permissions ?? 0) & 0o170000) == 0o120000
     }
 
     static func permissionString(_ mode: UInt32) -> String {

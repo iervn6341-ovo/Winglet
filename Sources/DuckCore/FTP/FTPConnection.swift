@@ -24,7 +24,7 @@ final class SocketStreams {
         var i: InputStream?
         var o: OutputStream?
         Stream.getStreamsToHost(withName: host, port: port, inputStream: &i, outputStream: &o)
-        guard let i, let o else { throw DuckError.protocolError("無法建立到 \(host):\(port) 的連線") }
+        guard let i, let o else { throw DuckError.connectionFailed(Self.checkDetails(host, port, nil)) }
         self.host = host
         self.port = port
         self.input = i
@@ -55,12 +55,21 @@ final class SocketStreams {
         input.open()
         output.open()
         let deadline = Date().addingTimeInterval(timeout)
-        while input.streamStatus == .opening || output.streamStatus == .opening || input.streamStatus == .notOpen {
+        do {
+            while input.streamStatus == .opening || output.streamStatus == .opening || input.streamStatus == .notOpen {
+                try checkAlive()
+                if Date() > deadline { throw DuckError.protocolError("連線逾時") }
+                usleep(2_000)
+            }
             try checkAlive()
-            if Date() > deadline { throw DuckError.protocolError("連線逾時（\(host):\(port)）") }
-            usleep(2_000)
+        } catch DuckError.protocolError(let reason) {
+            let streamError = input.streamError ?? output.streamError
+            throw DuckError.connectionFailed(Self.checkDetails(host, port, streamError.map(NetworkErrorText.describe) ?? reason))
         }
-        try checkAlive()
+    }
+
+    static func checkDetails(_ host: String, _ port: Int, _ reason: String?) -> String {
+        "無法連線到 \(host):\(port)。請確認主機名稱、連接埠與網路連線。" + (reason.map { "（\($0)）" } ?? "")
     }
 
     func close() {

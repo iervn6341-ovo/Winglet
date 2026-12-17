@@ -124,4 +124,20 @@ public final class GoogleDriveFileSystem: RemoteFileSystem {
         req.httpMethod = "PATCH"
         try await http.send(req, body: try jsonBody(["name": newName]))
     }
+
+    public func move(_ item: RemoteItem, from directory: RemoteItem, to destination: RemoteItem) async throws {
+        var req = URLRequest(url: url("/files/\(item.id)", ["supportsAllDrives": "true",
+                                                              "addParents": destination.id, "removeParents": directory.id]))
+        req.httpMethod = "PATCH"
+        try await http.send(req, body: try jsonBody([String: Any]()))
+    }
+
+    /// Files (Google Docs included) are copied by Drive; folders cannot be, so they are rebuilt.
+    public func copyOnServer(_ item: RemoteItem, to destination: RemoteItem, as name: String) async throws -> Bool {
+        guard !item.isDirectory else { return false }
+        var req = URLRequest(url: url("/files/\(item.id)/copy", ["supportsAllDrives": "true"]))
+        req.httpMethod = "POST"
+        try await http.send(req, body: try jsonBody(["name": name, "parents": [destination.id]]))
+        return true
+    }
 }

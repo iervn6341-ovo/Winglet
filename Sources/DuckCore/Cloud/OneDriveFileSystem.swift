@@ -121,4 +121,20 @@ public final class OneDriveFileSystem: RemoteFileSystem {
     public func rename(_ item: RemoteItem, in directory: RemoteItem, to newName: String) async throws {
         try await http.send(request(itemPath(item.id), method: "PATCH"), body: try jsonBody(["name": newName]))
     }
+
+    private func parentReference(_ folder: RemoteItem) -> [String: Any] {
+        folder.id == "root" ? ["path": "/drive/root"] : ["id": folder.id]
+    }
+
+    public func move(_ item: RemoteItem, from directory: RemoteItem, to destination: RemoteItem) async throws {
+        try await http.send(request(itemPath(item.id), method: "PATCH"),
+                            body: try jsonBody(["parentReference": parentReference(destination)]))
+    }
+
+    /// OneDrive copies on its side, folders included; it answers at once and finishes in the background.
+    public func copyOnServer(_ item: RemoteItem, to destination: RemoteItem, as name: String) async throws -> Bool {
+        try await http.send(request(itemPath(item.id) + "/copy", method: "POST"),
+                            body: try jsonBody(["parentReference": parentReference(destination), "name": name]))
+        return true
+    }
 }

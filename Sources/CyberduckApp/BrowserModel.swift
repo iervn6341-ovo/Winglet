@@ -65,6 +65,11 @@ final class BrowserModel: ObservableObject {
     @Published private(set) var state: ConnectionState = .idle
     @Published private(set) var path: [RemoteItem] = []
     @Published private(set) var items: [RemoteItem] = []
+    /// Set to an item's id to start renaming it in place in the file list (menus, context menu).
+    @Published var pendingRename: RemoteItem.ID?
+    /// The last listing of each folder visited on this connection. Going into a folder shows it
+    /// at once while the fresh listing loads, instead of an empty list for a full round trip.
+    private var listingCache: [String: [RemoteItem]] = [:]
     @Published private(set) var isLoading = false
     @Published var selection = Set<RemoteItem.ID>()
     @Published var filter = ""
@@ -94,7 +99,7 @@ final class BrowserModel: ObservableObject {
     weak var window: NSWindow?
     var onChange: (() -> Void)?
 
-    private var fs: RemoteFileSystem?
+    private(set) var fs: RemoteFileSystem?
     private var connectTask: Task<Void, Never>?
     private var listTask: Task<Void, Never>?
     private var cancellables = Set<AnyCancellable>()
@@ -243,6 +248,7 @@ final class BrowserModel: ObservableObject {
         let fs = self.fs
         self.fs = nil
         items = []
+        listingCache = [:]
         path = []
         selection = []
         state = .idle
@@ -265,6 +271,7 @@ final class BrowserModel: ObservableObject {
                 let listing = try await fs.list(dir)
                 guard !Task.isCancelled, self.currentDirectory?.id == dir.id else { return }
                 self.items = listing
+                self.listingCache[dir.id] = listing
                 self.selection = self.selection.intersection(Set(listing.map(\.id)))
                 self.banner = nil
             } catch {
@@ -282,7 +289,7 @@ final class BrowserModel: ObservableObject {
     func open(_ item: RemoteItem) {
         if item.isDirectory {
             path.append(item)
-            items = []
+            items = listingCache[item.id] ?? []
             selection = []
             onChange?()
             refresh()
@@ -299,7 +306,7 @@ final class BrowserModel: ObservableObject {
     func go(to index: Int) {
         guard path.indices.contains(index), index != path.count - 1 else { return }
         path.removeSubrange((index + 1)...)
-        items = []
+        items = path.last.flatMap { listingCache[$0.id] } ?? []
         selection = []
         onChange?()
         refresh()
@@ -329,6 +336,8 @@ final class BrowserModel: ObservableObject {
             do {
                 try await fs.rename(item, in: dir, to: newName)
                 await reload()
+                // Like Finder, the renamed item stays selected under its new name.
+                if let renamed = items.first(where: { $0.name == newName }) { selection = [renamed.id] }
             } catch { showError(error) }
         }
     }
@@ -473,5 +482,147 @@ extension BrowserModel {
         try await transfers.run(transfer) {
             try await fs.download(item, to: local, progress: progress)
         }
+    }
+}
+
+// MARK: Paths and Quick Look
+
+extension BrowserModel {
+    /// The path people see for `item` (or the current folder): the server path for SFTP, FTP and
+    /// Dropbox, the folder names from the breadcrumbs for Google Drive and OneDrive, whose ids are not paths.
+    func displayPath(of item: RemoteItem?) -> String {
+        let usesIDs = account.map { $0.kind == .googleDrive || $0.kind == .oneDrive } ?? false
+        if !usesIDs, let target = item ?? currentDirectory {
+            return target.id.isEmpty ? "/" : target.id
+        }
+        var names = path.dropFirst().map(\.name)
+        if let item { names.append(item.name) }
+        return "/" + names.joined(separator: "/")
+    }
+
+    /// A local copy of `item` for Quick Look, downloaded once per version and kept until the app quits.
+    func previewCopy(of item: RemoteItem) async throws -> URL {
+        guard let fs else { throw DuckError.notConnected }
+        let key = [item.id, item.size.map(String.init) ?? "", item.modified.map { "\($0.timeIntervalSince1970)" } ?? ""]
+            .joined(separator: "|")
+        if let cached = QuickLookCache.shared.url(for: key) { return cached }
+        let folder = QuickLookCache.shared.newFolder()
+        let local = folder.appendingPathComponent(promisedName(for: item))
+        transcript.log(.info, "快速預覽：下載「\(item.name)」")
+        try await fs.download(item, to: local, progress: { _ in })
+        QuickLookCache.shared.store(local, for: key)
+        return local
+    }
+}
+
+/// Downloaded Quick Look copies, in a temporary folder emptied at launch.
+@MainActor
+final class QuickLookCache {
+    static let shared = QuickLookCache()
+    private let root = FileManager.default.temporaryDirectory.appendingPathComponent("Winglet Quick Look", isDirectory: true)
+    private var urls: [String: URL] = [:]
+
+    private init() { try? FileManager.default.removeItem(at: root) }
+
+    func url(for key: String) -> URL? {
+        guard let url = urls[key], FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return url
+    }
+
+    func store(_ url: URL, for key: String) { urls[key] = url }
+
+    func newFolder() -> URL {
+        let folder = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+}
+
+// MARK: Copy and move
+
+extension BrowserModel {
+    /// Copies or moves `items`, which are in `directory` on `source`'s connection, into `destination`
+    /// on this one. Same connection: moves are renames and copies are server-side where the service
+    /// can; between connections (tabs) the files go through this Mac. Copies that would clash get
+    /// Finder-style names ("名稱 拷貝"); moves onto an existing name are skipped and reported.
+    func transfer(_ items: [RemoteItem], in directory: RemoteItem, of source: BrowserModel,
+                  into destination: RemoteItem, move: Bool) {
+        guard let target = fs, let origin = source.fs, !items.isEmpty else { return }
+        let sameConnection = origin === target
+        var targets = items
+        if sameConnection {
+            if move && directory.id == destination.id { return }  // dropped back where they are
+            targets = items.filter { !Self.contains($0, destination) }
+            if targets.count < items.count { banner = "無法把資料夾\(move ? "搬移" : "複製")到它自己裡面。" }
+        }
+        guard !targets.isEmpty else { return }
+        showActivity(.transfers)
+        Task {
+            let listing = destination.id == currentDirectory?.id ? self.items : ((try? await target.list(destination)) ?? [])
+            var existing = Set(listing.map(\.name))
+            var skipped: [String] = []
+            for item in targets {
+                let name: String
+                if move {
+                    guard !existing.contains(item.name) else { skipped.append(item.name); continue }
+                    name = item.name
+                } else {
+                    name = RemoteCopy.copyName(for: item.name, isDirectory: item.isDirectory, existing: existing)
+                }
+                existing.insert(name)
+                let transfer = TransferItem(name: name, direction: move ? .move : .copy,
+                                            totalBytes: item.isDirectory ? nil : item.size, localURL: nil)
+                let progress = transfer.progressHandler()
+                try? await transfers.run(transfer) {
+                    if move && sameConnection {
+                        try await origin.move(item, from: directory, to: destination)
+                    } else {
+                        try await RemoteCopy.copy(item, from: origin, into: destination, on: target, as: name, progress: progress)
+                        if move { try await origin.delete(item) }
+                    }
+                }
+            }
+            if !skipped.isEmpty { banner = "目的地已有同名項目，未搬移：\(skipped.joined(separator: "、"))" }
+            await reload()
+            if source !== self { await source.reload() }
+        }
+    }
+
+    /// Whether `folder` is `item` or inside it (path ids; cloud services refuse such moves themselves).
+    private static func contains(_ item: RemoteItem, _ folder: RemoteItem) -> Bool {
+        guard item.isDirectory else { return false }
+        if item.id == folder.id { return true }
+        let prefix = item.id.hasSuffix("/") ? item.id : item.id + "/"
+        return item.id.hasPrefix("/") && folder.id.hasPrefix(prefix)
+    }
+}
+
+/// ⌘C / ⌘V between folders and tabs. The copied items' paths also go on the system pasteboard as
+/// text; once anything else is copied there, ⌘V pastes that instead (Finder files are uploaded).
+@MainActor
+final class RemoteClipboard {
+    static let shared = RemoteClipboard()
+
+    struct Entry {
+        weak var source: BrowserModel?
+        let directory: RemoteItem
+        let items: [RemoteItem]
+        let changeCount: Int
+    }
+
+    private var entry: Entry?
+
+    func copy(_ items: [RemoteItem], in directory: RemoteItem, from source: BrowserModel) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(items.map { source.displayPath(of: $0) }.joined(separator: "\n"), forType: .string)
+        entry = Entry(source: source, directory: directory, items: items, changeCount: pasteboard.changeCount)
+    }
+
+    /// The copied items, unless the system pasteboard changed since or their connection closed.
+    var current: Entry? {
+        guard let entry, entry.changeCount == NSPasteboard.general.changeCount,
+              entry.source?.isConnected == true else { return nil }
+        return entry
     }
 }
