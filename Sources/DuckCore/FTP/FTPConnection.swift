@@ -289,10 +289,26 @@ final class FTPConnection {
         }
     }
 
+    /// Whether the server takes `LIST -a`. Like Cyberduck (`ftp.command.lista`), `-a` is tried first
+    /// because many servers (vsftpd, for one) leave dotfiles out of a plain `LIST`; a server that
+    /// rejects it gets plain `LIST` from then on.
+    private var listAllAccepted = true
+
     func listLines(_ path: String) throws -> (lines: [String], machine: Bool) {
         let machine = supportsMLSD
+        if !machine && listAllAccepted {
+            do {
+                return (try listing("LIST -a \(path)"), false)
+            } catch DuckError.server(let code, _) where (500...504).contains(code) {
+                listAllAccepted = false
+            }
+        }
+        return (try listing(machine ? "MLSD \(path)" : "LIST \(path)"), machine)
+    }
+
+    private func listing(_ commandLine: String) throws -> [String] {
         var collected: [UInt8] = []
-        try transfer(machine ? "MLSD \(path)" : "LIST \(path)") { data in
+        try transfer(commandLine) { data in
             var chunk = [UInt8](repeating: 0, count: 65536)
             while true {
                 let n = try data.read(into: &chunk)
@@ -304,6 +320,6 @@ final class FTPConnection {
         let lines = text.split(whereSeparator: { $0 == "\n" || $0 == "\r\n" })
             .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "\r")) }
             .filter { !$0.isEmpty && !$0.hasPrefix("total ") }
-        return (lines, machine)
+        return lines
     }
 }

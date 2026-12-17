@@ -103,6 +103,11 @@ final class BrowserModel: ObservableObject {
         transfers.onFinished = { [weak self] item in self?.transferFinished(item) }
         // Re-publish nested changes so toolbar validation follows transfers.
         transfers.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &cancellables)
+        // Showing hidden files (⌘⇧. or Settings) redraws the list at once, without listing again.
+        AppServices.shared.preferences.$showHiddenFiles.dropFirst().removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
     }
 
     var currentDirectory: RemoteItem? { path.last }

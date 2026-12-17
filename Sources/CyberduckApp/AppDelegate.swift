@@ -42,6 +42,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func showSettings(_ sender: Any?) { showSettings(page: 0) }
 
+    @objc func toggleHiddenFiles(_ sender: Any?) {
+        AppServices.shared.preferences.showHiddenFiles.toggle()
+    }
+
     @objc func newBrowserWindow(_ sender: Any?) {
         BrowserWindowController.open()
     }
@@ -147,6 +151,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         view.addItem(withTitle: "重新整理", action: #selector(BrowserWindowController.refresh(_:)), keyEquivalent: "r")
         view.addItem(withTitle: "上一層", action: #selector(BrowserWindowController.goUp(_:)), keyEquivalent: String(Character(UnicodeScalar(NSUpArrowFunctionKey)!)))
         view.addItem(.separator())
+        // Same shortcut as Finder; the checkmark follows the setting (also in Settings › General).
+        let hidden = view.addItem(withTitle: "顯示隱藏檔案", action: #selector(toggleHiddenFiles(_:)), keyEquivalent: ".")
+        hidden.keyEquivalentModifierMask = [.command, .shift]
+        view.addItem(.separator())
         let sidebar = view.addItem(withTitle: "顯示／隱藏側邊欄", action: #selector(NSSplitViewController.toggleSidebar(_:)), keyEquivalent: "s")
         sidebar.keyEquivalentModifierMask = [.command, .control]
         view.addItem(withTitle: "顯示分頁列", action: #selector(NSWindow.toggleTabBar(_:)), keyEquivalent: "")
@@ -176,5 +184,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.title = title
         item.submenu = menu
         return item
+    }
+}
+
+extension AppDelegate: NSMenuItemValidation {
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(toggleHiddenFiles(_:)) {
+            item.state = AppServices.shared.preferences.showHiddenFiles ? .on : .off
+        }
+        return true
     }
 }
